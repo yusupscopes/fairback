@@ -1,0 +1,98 @@
+# For development. "docker compose up -d postgres" is enough for daily work.
+name: fairback
+
+x-env: &env
+  env_file:
+    - path: .env
+      required: false
+
+x-server: &server
+  <<: *env
+  image: fairback-server
+  build:
+    context: .
+    target: server
+  # Passes stop signals on to Node, so containers stop right away.
+  init: true
+
+x-database: &database
+  DATABASE_URL: postgres://fairback:fairback@postgres:5432/fairback
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: fairback
+      POSTGRES_PASSWORD: fairback
+      POSTGRES_DB: fairback
+    ports:
+      # 5433, because many machines already use 5432. Only this computer can reach it.
+      - "127.0.0.1:5433:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "fairback"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  migrate:
+    <<: *server
+    working_dir: /app/packages/db
+    command: ["node", "--import", "tsx", "src/migrate-cli.ts"]
+    environment:
+      <<: *database
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  api:
+    <<: *server
+    working_dir: /app/apps/api
+    command: ["node", "--import", "tsx", "src/index.ts"]
+    environment:
+      <<: *database
+      API_PORT: 4000
+    ports:
+      - "127.0.0.1:4000:4000"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4000/readyz').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  worker:
+    <<: *server
+    working_dir: /app/apps/worker
+    command: ["node", "--import", "tsx", "src/index.ts"]
+    environment:
+      <<: *database
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  web:
+    <<: *env
+    image: fairback-web
+    build:
+      context: .
+      target: web
+    init: true
+    environment:
+      <<: *database
+    ports:
+      - "127.0.0.1:3000:3000"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  postgres-data:

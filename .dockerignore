@@ -1,0 +1,11 @@
+**/node_modules
+**/.next
+**/.turbo
+**/.env*
+**/*.tsbuildinfo
+.git
+.github
+.claude
+design
+test-results
+playwright-report
