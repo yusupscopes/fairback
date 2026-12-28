@@ -1,0 +1,106 @@
+import type { Tx } from "@workspace/db";
+import { sql } from "drizzle-orm";
+import { fromDrizzle, PgBoss, type QueueOptions } from "pg-boss";
+import type { Logger } from "./logger";
+
+/** What each job needs to know. IDs only, because dead jobs are logged. */
+type JobData = {
+  "payment.ensure-session": { payment_id: string };
+};
+export type JobName = keyof JobData;
+export type JobHandlers = {
+  [Name in JobName]: (data: JobData[Name]) => Promise<void>;
+};
+
+const queues: Record<JobName, QueueOptions> = {
+  // The waits double and add up to 16 minutes at most. After 25 minutes a payment without a
+  // session fails, so the tries must be over by then.
+  "payment.ensure-session": {
+    retryLimit: 5,
+    retryDelay: 15,
+    retryBackoff: true,
+    expireInSeconds: 60,
+  },
+};
+const jobNames = Object.keys(queues) as JobName[];
+const deadLetterOf = (name: JobName) => `${name}.dead`;
+
+export type JobsOptions = {
+  databaseUrl: string;
+  logger: Logger;
+  /** Only the worker does pg-boss's own upkeep. */
+  worker?: boolean;
+  pollSeconds?: number;
+};
+
+/** The job queue. This is the only file that knows about pg-boss. */
+export function createJobs(options: JobsOptions) {
+  const { databaseUrl, logger, worker = false, pollSeconds = 2 } = options;
+  // pg-boss keeps its own few connections. If it shared the app's pool, many requests waiting for
+  // one idempotency key could use every connection, and block the request that holds the key.
+  const boss = new PgBoss({
+    connectionString: databaseUrl,
+    max: worker ? 4 : 2,
+    supervise: worker,
+    schedule: worker,
+  });
+  boss.on("error", (err) => logger.error({ err }, "Job queue error"));
+
+  return {
+    /** Creates pg-boss's tables and our queues where they are missing. */
+    async start() {
+      await boss.start();
+      for (const name of jobNames) {
+        const deadLetter = deadLetterOf(name);
+        await boss.createQueue(deadLetter);
+        await boss.createQueue(name, { ...queues[name], deadLetter });
+        // An existing queue keeps its old settings otherwise.
+        await boss.updateQueue(name, { ...queues[name], deadLetter });
+      }
+    },
+
+    /** Saves a job in the caller's transaction, so the job exists only if the data does. */
+    async send<Name extends JobName>(
+      tx: Tx,
+      name: Name,
+      data: JobData[Name],
+      { delaySeconds = 0 } = {},
+    ) {
+      const id = await boss.send(name, data, {
+        db: fromDrizzle(tx, sql),
+        startAfter: delaySeconds,
+      });
+      if (!id) throw new Error(`The job ${name} wasn't saved`);
+    },
+
+    /** Starts taking jobs. */
+    async work(handlers: JobHandlers) {
+      const poll = { pollingIntervalSeconds: pollSeconds };
+      for (const name of jobNames) {
+        await boss.work<JobData[JobName]>(name, poll, async ([job]) => {
+          if (!job) return;
+          try {
+            await handlers[name](job.data);
+          } catch (err) {
+            logger.warn({ ...job.data, queue: name, err }, "Job try failed");
+            throw err;
+          }
+        });
+        await boss.work<JobData[JobName]>(
+          deadLetterOf(name),
+          poll,
+          async ([job]) =>
+            logger.error(
+              { ...job?.data, queue: name },
+              "Job ran out of retries",
+            ),
+        );
+      }
+    },
+
+    /** Stops taking jobs, and gives running ones up to 30 seconds to finish. */
+    stop: () => boss.stop({ graceful: true, timeout: 30_000 }),
+  };
+}
+
+export type Jobs = ReturnType<typeof createJobs>;
