@@ -10,7 +10,9 @@
     "test": "vitest run",
     "check": "pnpm typecheck && pnpm lint && pnpm test",
     "db:generate": "pnpm --filter @workspace/db generate",
-    "db:migrate": "pnpm --filter @workspace/db migrate"
+    "db:migrate": "pnpm --filter @workspace/db migrate",
+    "test:stripe": "node --env-file=.env node_modules/vitest/vitest.mjs run packages/core/src/providers",
+    "apikey:create": "pnpm --filter @workspace/core apikey:create"
   },
   "devDependencies": {
     "@biomejs/biome": "2.4.2",

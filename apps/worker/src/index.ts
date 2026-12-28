@@ -1,13 +1,7 @@
-import { createLogger } from "@workspace/core";
+import { createCore } from "@workspace/core";
 import { baseEnv, loadEnv } from "@workspace/core/env";
-import { createDb } from "@workspace/db";
+import { createHandlers } from "./handlers";
 
-const env = loadEnv(baseEnv);
-const logger = createLogger("worker");
-const db = createDb(env.DATABASE_URL);
-
-await db.$client.query("SELECT 1");
-logger.info("Worker ready");
-
-// There are no jobs yet, so this keeps the process running. pg-boss replaces it in Phase 1.
-setInterval(() => {}, 60_000);
+const core = await createCore("worker", loadEnv(baseEnv));
+await core.jobs.work(createHandlers(core));
+core.logger.info("Worker ready");

@@ -16,6 +16,8 @@ export function createDb(url: string) {
 }
 
 export type Db = ReturnType<typeof createDb>;
+/** An open transaction. */
+export type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
 
 /** Fails unless the database answers in time, also when it accepts connections but never replies. */
 export async function pingDb(db: Db, timeoutMs = 2_000) {

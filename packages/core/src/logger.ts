@@ -70,6 +70,8 @@ export function createLogger(app: string, destination?: DestinationStream) {
     {
       name: app,
       formatters: { log: (fields) => cleanFields(fields) },
+      // The error is already clean here. Pino's own step would replace its name with "Object".
+      serializers: { err: (error) => error },
       hooks: {
         // Without its own text, pino uses the error's full message as the log text.
         logMethod(args, method) {
@@ -93,3 +95,5 @@ export function createLogger(app: string, destination?: DestinationStream) {
     destination,
   );
 }
+
+export type Logger = ReturnType<typeof createLogger>;

@@ -1,7 +1,6 @@
 import { serve } from "@hono/node-server";
-import { createLogger } from "@workspace/core";
+import { createCore } from "@workspace/core";
 import { baseEnv, loadEnv } from "@workspace/core/env";
-import { createDb } from "@workspace/db";
 import { z } from "zod";
 import { createApp } from "./app";
 
@@ -15,9 +14,8 @@ const env = loadEnv(
       .default(4000),
   }),
 );
-const logger = createLogger("api");
-const app = createApp({ db: createDb(env.DATABASE_URL) });
+const core = await createCore("api", env);
 
-serve({ fetch: app.fetch, port: env.API_PORT }, ({ port }) =>
-  logger.info({ port }, "API ready"),
+serve({ fetch: createApp(core).fetch, port: env.API_PORT }, ({ port }) =>
+  core.logger.info({ port }, "API ready"),
 );

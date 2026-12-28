@@ -1,2 +1,2 @@
-export { createDb, type Db, pingDb } from "./client";
+export { createDb, type Db, pingDb, type Tx } from "./client";
 export * from "./schema";

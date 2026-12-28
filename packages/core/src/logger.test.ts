@@ -1,6 +1,7 @@
 import { DrizzleQueryError } from "drizzle-orm";
 import { expect, it } from "vitest";
 import { createLogger } from "./logger";
+import { ProviderRejectedError } from "./providers";
 
 function logged(fields: object) {
   let line = "";
@@ -89,4 +90,17 @@ it("survives an object that contains itself", () => {
   const loop: Record<string, unknown> = { request_id: "req_1" };
   loop.self = loop;
   expect(logged(loop)).toContain("req_1");
+});
+
+it("keeps the name and code of our own errors", () => {
+  const lines: string[] = [];
+  const logger = createLogger("test", { write: (line) => lines.push(line) });
+  logger.warn(
+    { err: new ProviderRejectedError("amount_too_small") },
+    "Refused",
+  );
+  expect(JSON.parse(lines[0] ?? "").err).toMatchObject({
+    type: "ProviderRejectedError",
+    code: "amount_too_small",
+  });
 });
