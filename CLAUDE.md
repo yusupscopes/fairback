@@ -11,6 +11,7 @@ Payment API and dashboard with an AI refund agent. Stripe test mode only, USD on
 - `pnpm dev`: API (4000), worker and `web`, the dashboard (3000)
 - `pnpm check`: typecheck, lint and tests. Run it after every change.
 - `pnpm db:generate`, then `pnpm db:migrate`: after a schema change
+- `pnpm apikey:create <name>`: makes an API key and shows it once
 - `pnpm test:stripe`: runs the provider tests against Stripe test mode too. Run it after a change in `providers/`.
 - `pnpm eval`: scores the refund agent (from Phase 5)
 

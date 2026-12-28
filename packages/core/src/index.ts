@@ -1,3 +1,4 @@
+export * from "./api-keys";
 export type { Core } from "./context";
 export * from "./errors";
 export * from "./idempotency";
@@ -7,4 +8,5 @@ export { createLogger, type Logger } from "./logger";
 export * from "./orders";
 export * from "./payments";
 export * from "./providers";
+export * from "./rate-limit";
 export type { PaymentStatus } from "./status";
