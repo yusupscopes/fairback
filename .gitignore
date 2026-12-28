@@ -43,3 +43,14 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+/local docs
+design/
+SPEC.md
+claude-code-prompt.md
+project-phases.md
+project-description.md
+
+!.env.example
+test-results
+playwright-report

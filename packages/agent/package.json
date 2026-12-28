@@ -1,0 +1,24 @@
+{
+  "name": "@workspace/agent",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/node": "^24",
+    "@workspace/typescript-config": "workspace:*",
+    "typescript": "^5"
+  },
+  "dependencies": {
+    "@ai-sdk/openai": "^4.0.145",
+    "@workspace/core": "workspace:*",
+    "@workspace/db": "workspace:*",
+    "ai": "^7.1.21",
+    "zod": "^4.6.7"
+  }
+}
