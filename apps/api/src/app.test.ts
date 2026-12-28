@@ -1,8 +1,14 @@
 import { connect, createServer, type Socket } from "node:net";
+import { createTestCore, type TestCore } from "@workspace/core/testing";
 import { createDb } from "@workspace/db";
-import { createTestDb } from "@workspace/db/testing";
-import { expect, it } from "vitest";
+import { afterAll, beforeAll, expect, it } from "vitest";
 import { createApp } from "./app";
+
+let test: TestCore;
+beforeAll(async () => {
+  test = await createTestCore();
+});
+afterAll(() => test.close());
 
 /** Sits in front of the real Postgres. While frozen, connections stay open but nothing answers. */
 async function freezableProxy(databaseUrl: string) {
@@ -44,17 +50,15 @@ async function freezableProxy(databaseUrl: string) {
 }
 
 it("is healthy and ready when the database answers", async () => {
-  const { db, close } = await createTestDb();
-  const app = createApp({ db });
+  const app = createApp(test.core);
   expect((await app.request("/healthz")).status).toBe(200);
   expect((await app.request("/readyz")).status).toBe(200);
-  await close();
 });
 
 it("is healthy but not ready when the database is down", async () => {
   // Nothing listens on port 1.
   const db = createDb("postgres://nobody:secret@127.0.0.1:1/none");
-  const app = createApp({ db });
+  const app = createApp({ ...test.core, db });
   expect((await app.request("/healthz")).status).toBe(200);
 
   const ready = await app.request("/readyz");
@@ -64,10 +68,9 @@ it("is healthy but not ready when the database is down", async () => {
 });
 
 it("answers quickly when the database freezes, and recovers without a restart", async () => {
-  const testDb = await createTestDb();
-  const proxy = await freezableProxy(testDb.url);
+  const proxy = await freezableProxy(test.url);
   const db = createDb(proxy.url);
-  const app = createApp({ db });
+  const app = createApp({ ...test.core, db });
   expect((await app.request("/readyz")).status).toBe(200);
 
   proxy.setFrozen(true);
@@ -88,5 +91,4 @@ it("answers quickly when the database freezes, and recovers without a restart", 
 
   await db.$client.end();
   proxy.close();
-  await testDb.close();
 }, 20_000);
