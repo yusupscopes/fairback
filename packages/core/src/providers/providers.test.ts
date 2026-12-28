@@ -1,6 +1,7 @@
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { baseEnv, parseEnv } from "../env";
 import { newId } from "../ids";
 import {
   type CheckoutInput,
@@ -23,14 +24,18 @@ const checkout = (change: Partial<CheckoutInput> = {}): CheckoutInput => ({
   ...change,
 });
 
-const stripeKey = process.env.STRIPE_SECRET_KEY ?? "";
+// Both adapters must behave the same. "pnpm test:stripe" adds the real Stripe test mode, and
+// fails if the key is missing or live.
+const testStripe = process.env.TEST_STRIPE === "true";
+const stripeKey = testStripe
+  ? parseEnv(baseEnv.pick({ STRIPE_SECRET_KEY: true })).STRIPE_SECRET_KEY
+  : "";
 
-// Both adapters must behave the same. "pnpm test:stripe" adds the real Stripe test mode.
 describe.each([
   { name: "fake", run: true, create: () => createFakeProvider() },
   {
     name: "stripe",
-    run: stripeKey !== "",
+    run: testStripe,
     create: () => createStripeProvider(stripeKey),
   },
 ])("$name adapter", ({ run, create }) => {

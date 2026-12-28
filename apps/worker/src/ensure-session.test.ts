@@ -56,12 +56,15 @@ it("T3: a killed process leaves a payment that the job finishes with the same va
     worker: true,
     pollSeconds: 0.5,
   });
-  await worker.start();
-  await worker.work(createHandlers(test.core));
-  await expect
-    .poll(async () => (await readPayment(id))?.status, { timeout: 10_000 })
-    .toBe("pending");
-  await worker.stop();
+  try {
+    await worker.start();
+    await worker.work(createHandlers(test.core));
+    await expect
+      .poll(async () => (await readPayment(id))?.status, { timeout: 10_000 })
+      .toBe("pending");
+  } finally {
+    await worker.stop();
+  }
 
   expect(test.fake.calls).toHaveLength(1);
   expect(JSON.parse(JSON.stringify(test.fake.calls[0]))).toEqual(firstCall);
