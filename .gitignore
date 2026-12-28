@@ -50,3 +50,7 @@ SPEC.md
 claude-code-prompt.md
 project-phases.md
 project-description.md
+
+!.env.example
+test-results
+playwright-report
