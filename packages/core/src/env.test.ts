@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { baseEnv, parseEnv } from "./env";
 
 const DATABASE_URL = "postgres://user:hunter2@localhost:5432/fairback";
+const STRIPE_SECRET_KEY = "sk_test_abc";
 
 function errorFor(source: Record<string, string | undefined>) {
   try {
@@ -13,23 +14,23 @@ function errorFor(source: Record<string, string | undefined>) {
 }
 
 describe("parseEnv", () => {
-  it("needs only the database in Phase 0", () => {
-    expect(parseEnv(baseEnv, { DATABASE_URL })).toEqual({
+  it("needs the database and the Stripe key", () => {
+    expect(parseEnv(baseEnv, { DATABASE_URL, STRIPE_SECRET_KEY })).toEqual({
       DATABASE_URL,
+      STRIPE_SECRET_KEY,
       ENABLE_FAKE_PROVIDER: false,
     });
   });
 
   it("names a missing variable, and treats empty and blank values as missing", () => {
     for (const value of [undefined, "", "  "]) {
-      expect(errorFor({ DATABASE_URL: value })).toContain(
+      expect(errorFor({ DATABASE_URL: value, STRIPE_SECRET_KEY })).toContain(
         "DATABASE_URL is missing",
       );
+      expect(errorFor({ DATABASE_URL, STRIPE_SECRET_KEY: value })).toContain(
+        "STRIPE_SECRET_KEY is missing",
+      );
     }
-    expect(
-      parseEnv(baseEnv, { DATABASE_URL, STRIPE_SECRET_KEY: "" })
-        .STRIPE_SECRET_KEY,
-    ).toBe(undefined);
   });
 
   it.each([

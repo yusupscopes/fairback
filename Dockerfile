@@ -21,8 +21,9 @@ FROM base AS web-build
 RUN --mount=type=cache,id=pnpm,target=/pnpm/store pnpm install --frozen-lockfile --filter "web..."
 COPY packages packages
 COPY apps/web apps/web
-# A stand-in value. The real one is checked when the server starts.
-RUN cd apps/web && DATABASE_URL=postgres://build@localhost/build node_modules/.bin/next build
+# Stand-in values. The real ones are checked when the server starts.
+RUN cd apps/web && DATABASE_URL=postgres://build@localhost/build STRIPE_SECRET_KEY=sk_test_build \
+  node_modules/.bin/next build
 
 FROM node:24-slim AS web
 WORKDIR /app

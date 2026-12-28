@@ -10,15 +10,15 @@ export const baseEnv = z.object({
     .enum(["true", "false"], "must be true or false")
     .default("false")
     .transform((value) => value === "true"),
-  // Required from Phase 1.
   STRIPE_SECRET_KEY: z
     .string()
     .refine(
       (key) => !/^(sk|rk)_live_/.test(key),
       "is a live key, and Fairback only runs in test mode",
-    )
-    .optional(),
+    ),
 });
+
+export type BaseEnv = z.output<typeof baseEnv>;
 
 /** Checks env variables. An empty value counts as missing. The error never contains a value. */
 export function parseEnv<T extends z.ZodType>(
