@@ -22,7 +22,7 @@ const put = (id: string, body: unknown) =>
 
 it("creates an order, and a second call replaces it", async () => {
   const created = await put("order-1042", order);
-  expect(created.status).toBe(200);
+  expect(created.status).toBe(201);
   expect(await readJson(created)).toEqual({
     id: "order-1042",
     ...order,
@@ -34,6 +34,7 @@ it("creates an order, and a second call replaces it", async () => {
 
   const { customer_id, currency, items } = order;
   const replaced = await put("order-1042", { customer_id, currency, items });
+  expect(replaced.status).toBe(200);
   expect(await readJson(replaced)).toMatchObject({
     shipping_fee: 0,
     shipped_at: null,
@@ -47,6 +48,14 @@ it("creates an order, and a second call replaces it", async () => {
   expect(rows[0]?.updatedAt.getTime()).toBeGreaterThan(
     rows[0]?.createdAt.getTime() ?? 0,
   );
+});
+
+it("answers 201 only once when the same new order is sent many times at once", async () => {
+  const responses = await Promise.all(
+    Array.from({ length: 10 }, () => put("order-race", order)),
+  );
+  const statuses = responses.map((response) => response.status).sort();
+  expect(statuses).toEqual([...Array(9).fill(200), 201]);
 });
 
 it("lets a payment point to an order", async () => {
