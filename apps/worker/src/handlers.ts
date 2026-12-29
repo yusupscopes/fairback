@@ -1,5 +1,6 @@
 import {
   type Core,
+  cleanup,
   ensureSession,
   type JobHandlers,
   markWebhookFailed,
@@ -12,6 +13,7 @@ export const createHandlers = (core: Core): JobHandlers => ({
   "payment.ensure-session": ({ payment_id }) => ensureSession(core, payment_id),
   "webhook.process": (job) => processWebhook(core, job),
   reconcile: () => reconcile(core),
+  cleanup: () => cleanup(core),
 });
 
 /** What happens after a job has used all its tries. */

@@ -127,9 +127,12 @@ it("marks an event as failed when its job runs out of tries", async () => {
   });
 }, 30_000);
 
-it("reconciles every 5 minutes", async () => {
+it("reconciles every 5 minutes and cleans up every day", async () => {
   const { rows } = await test.core.db.execute(
     sql`SELECT name, cron FROM pgboss.schedule ORDER BY name`,
   );
-  expect(rows).toEqual([{ name: "reconcile", cron: "*/5 * * * *" }]);
+  expect(rows).toEqual([
+    { name: "cleanup", cron: "0 3 * * *" },
+    { name: "reconcile", cron: "*/5 * * * *" },
+  ]);
 });

@@ -1,6 +1,13 @@
-import { payments, timelineEvents } from "@workspace/db";
+import {
+  apiKeys,
+  idempotencyKeys,
+  payments,
+  rateLimits,
+  timelineEvents,
+} from "@workspace/db";
 import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
+import { cleanup } from "./cleanup";
 import { failWithoutCheckout, throwIfNoCheckout } from "./payments";
 import { ProviderSetupError, ProviderUnclearError } from "./providers";
 import { reconcile } from "./reconcile";
@@ -147,4 +154,37 @@ it("checks at most 100 payments in one run", async () => {
     .mockRejectedValue(new ProviderUnclearError("timeout"));
   await reconcile(test.core);
   expect(getPayment).toHaveBeenCalledTimes(100);
+});
+
+it("cleans up old idempotency keys and request counts, and nothing newer", async () => {
+  const { db } = test.core;
+  const ago = (time: string) => sql`now() - ${time}::interval`;
+  await db.insert(apiKeys).values({
+    id: "key_1",
+    name: "test",
+    keyHash: "hash",
+    lastFour: "abcd",
+  });
+  await db.delete(idempotencyKeys);
+  await db.insert(idempotencyKeys).values(
+    ["29 days", "31 days"].map((age) => ({
+      key: age,
+      requestHash: "hash",
+      resourceId: "pay_1",
+      createdAt: ago(age),
+    })),
+  );
+  await db.insert(rateLimits).values(
+    ["1 minute", "2 days"].map((age, count) => ({
+      apiKeyId: "key_1",
+      windowStart: ago(age),
+      count,
+    })),
+  );
+
+  await cleanup(test.core);
+  const keys = await db.select().from(idempotencyKeys);
+  expect(keys.map((row) => row.key)).toEqual(["29 days"]);
+  const counts = await db.select().from(rateLimits);
+  expect(counts.map((row) => row.count)).toEqual([0]);
 });

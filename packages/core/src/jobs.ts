@@ -12,6 +12,7 @@ type JobData = {
     session_id: string;
   };
   reconcile: Record<string, never>;
+  cleanup: Record<string, never>;
 };
 export type JobName = keyof JobData;
 export type JobHandlers = {
@@ -29,6 +30,7 @@ const queues: Record<JobName, QueueOptions> = {
   },
   // The next run covers a failed one. At worst, 100 calls of 10 seconds, 5 at once, take 200 seconds.
   reconcile: { retryLimit: 0, expireInSeconds: 240 },
+  cleanup: { retryLimit: 0, expireInSeconds: 240 },
   // One to two hours of tries. Only a webhook can report a late success, so it waits out an outage.
   "webhook.process": {
     retryLimit: 8,
@@ -40,6 +42,7 @@ const queues: Record<JobName, QueueOptions> = {
 /** Cron times, in UTC. */
 const schedules: Partial<Record<JobName, string>> = {
   reconcile: "*/5 * * * *",
+  cleanup: "0 3 * * *",
 };
 const jobNames = Object.keys(queues) as JobName[];
 const deadLetterOf = (name: JobName) => `${name}.dead`;

@@ -1,4 +1,5 @@
 export * from "./api-keys";
+export * from "./cleanup";
 export type { Core } from "./context";
 export { createCore } from "./create-core";
 export * from "./errors";
