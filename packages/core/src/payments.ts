@@ -125,14 +125,14 @@ export async function createPayment(
 }
 
 /**
- * Throws if the provider refused the payment, so it never had a checkout page. A payment that
- * failed later is a normal answer.
+ * Throws if the payment failed before it had a checkout page, mostly because the provider refused
+ * it. A payment that failed later is a normal answer.
  */
-export function throwIfRefused(payment: Payment) {
+export function throwIfNoCheckout(payment: Payment) {
   if (payment.status === "failed" && payment.providerSessionId === null) {
     throw new FairbackError(
       "provider_rejected",
-      `The payment provider refused this payment (${payment.failureCode}).`,
+      `The payment provider didn't open a checkout page for this payment (${payment.failureCode}).`,
     );
   }
 }
@@ -142,7 +142,11 @@ export function throwIfRefused(payment: Payment) {
  * repeat, because every value comes from the saved row. Throws `ProviderUnclearError` when it
  * should be tried again.
  */
-export async function ensureSession(core: Core, id: string): Promise<void> {
+export async function ensureSession(
+  core: Core,
+  id: string,
+  actor: "api" | "reconcile" = "api",
+): Promise<void> {
   const [payment] = await core.db
     .select()
     .from(payments)
@@ -161,7 +165,7 @@ export async function ensureSession(core: Core, id: string): Promise<void> {
       expiresAt: new Date(payment.createdAt.getTime() + CHECKOUT_LIFETIME_MS),
     });
     await core.db.transaction((tx) =>
-      changeStatus(tx, id, "pending", "api", {
+      changeStatus(tx, id, "pending", actor, {
         providerSessionId: checkout.sessionId,
         checkoutUrl: checkout.url,
         expiresAt: checkout.expiresAt,
@@ -177,9 +181,24 @@ export async function ensureSession(core: Core, id: string): Promise<void> {
     if (!(err instanceof ProviderRejectedError)) throw err;
     core.logger.warn({ payment_id: id, err }, "The provider refused a payment");
     await core.db.transaction((tx) =>
-      changeStatus(tx, id, "failed", "api", { failureCode: err.code }),
+      changeStatus(tx, id, "failed", actor, { failureCode: err.code }),
     );
   }
+}
+
+/** Safe, because nobody was ever given a link to pay. Does nothing if there is a checkout by now. */
+export async function failWithoutCheckout(core: Core, id: string) {
+  await core.db.transaction(async (tx) => {
+    const [payment] = await tx
+      .select({ status: payments.status })
+      .from(payments)
+      .where(eq(payments.id, id))
+      .for("update");
+    if (payment?.status !== "created") return;
+    await changeStatus(tx, id, "failed", "reconcile", {
+      failureCode: "no_checkout_page",
+    });
+  });
 }
 
 /**
@@ -189,7 +208,7 @@ export async function ensureSession(core: Core, id: string): Promise<void> {
 export async function syncPayment(
   core: Core,
   payment: PaymentRow,
-  actor: "webhook",
+  actor: "webhook" | "reconcile",
 ): Promise<void> {
   const { id, provider, providerSessionId } = payment;
   if (providerSessionId === null) throw new Error("There is no checkout yet");

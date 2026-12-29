@@ -10,5 +10,6 @@ export * from "./orders";
 export * from "./payments";
 export * from "./providers";
 export * from "./rate-limit";
+export * from "./reconcile";
 export type { PaymentStatus } from "./status";
 export * from "./webhooks";

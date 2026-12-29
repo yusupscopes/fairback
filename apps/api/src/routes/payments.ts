@@ -6,7 +6,7 @@ import {
   hashRequest,
   listPayments,
   type Payment,
-  throwIfRefused,
+  throwIfNoCheckout,
 } from "@workspace/core";
 import type { ApiEnv } from "../env";
 import { commonErrors, json, security, validationHook } from "../openapi";
@@ -118,7 +118,7 @@ export const paymentRoutes = (core: Core) =>
         },
       );
       if (replayed) c.header("Idempotent-Replayed", "true");
-      throwIfRefused(payment);
+      throwIfNoCheckout(payment);
       return c.json(toJson(payment), payment.status === "created" ? 202 : 201);
     })
     .openapi(readPayment, async (c) =>
