@@ -182,6 +182,37 @@ export async function ensureSession(core: Core, id: string): Promise<void> {
   }
 }
 
+/**
+ * Asks the provider for the current state of a payment with a checkout page, and applies it. Safe
+ * to repeat, and in any order, because the answer never depends on what told us to ask.
+ */
+export async function syncPayment(
+  core: Core,
+  payment: PaymentRow,
+  actor: "webhook",
+): Promise<void> {
+  const { id, provider, providerSessionId } = payment;
+  if (providerSessionId === null) throw new Error("There is no checkout yet");
+  const found = await core.providers
+    .get(provider)
+    .getPayment(providerSessionId);
+  if (found.status === "pending") return;
+
+  const changed = await core.db.transaction((tx) =>
+    changeStatus(tx, id, found.status, actor, {
+      providerPaymentId: found.paymentId,
+      failureCode: found.failureCode,
+      ...(found.status === "succeeded" ? { succeededAt: new Date() } : {}),
+    }),
+  );
+  if (changed?.status === "succeeded" && payment.status !== "pending") {
+    core.logger.error(
+      { payment_id: id, status_before: payment.status },
+      "A payment succeeded after it had already ended. The customer was charged.",
+    );
+  }
+}
+
 /** Reads payments with the sum of their succeeded refunds, newest first. */
 async function readPayments(
   { db }: Pick<Core, "db">,
