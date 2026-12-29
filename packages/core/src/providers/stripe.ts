@@ -73,6 +73,8 @@ export function createStripeProvider(
         stripe.checkout.sessions.create(
           {
             mode: "payment",
+            // Otherwise Stripe can show and charge the price in the customer's own currency.
+            adaptive_pricing: { enabled: false },
             client_reference_id: input.paymentId,
             metadata,
             payment_intent_data: { metadata },

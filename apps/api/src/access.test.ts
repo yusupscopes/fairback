@@ -120,11 +120,15 @@ describe("errors and logs", () => {
     const { error } = await readJson(response);
     expect(error).toEqual({
       code: "internal_error",
-      message: expect.any(String),
+      message: expect.stringMatching(/^Something went wrong on our side/),
       request_id: response.headers.get("x-request-id"),
     });
     const line = api.logs.map((l) => JSON.parse(l)).find((l) => l.err);
-    expect(line).toMatchObject({ level: 50, request_id: error.request_id });
+    expect(line).toMatchObject({
+      level: 50,
+      request_id: error.request_id,
+      err: { message: "secret detail" },
+    });
   });
 
   it("never logs an API key", async () => {

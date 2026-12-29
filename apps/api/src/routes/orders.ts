@@ -16,7 +16,11 @@ const putOrder = createRoute({
     params: OrderParams,
     body: { ...json(OrderBody, "The order"), required: true },
   },
-  responses: { 200: json(OrderResponse, "The saved order"), ...commonErrors },
+  responses: {
+    200: json(OrderResponse, "The order was replaced"),
+    201: json(OrderResponse, "The order was created"),
+    ...commonErrors,
+  },
 });
 
 const toJson = (order: Order) => ({
@@ -39,7 +43,7 @@ export const orderRoutes = (core: Core) =>
     putOrder,
     async (c) => {
       const body = c.req.valid("json");
-      const order = await saveOrder(core, {
+      const { order, created } = await saveOrder(core, {
         id: c.req.valid("param").id,
         customerId: body.customer_id,
         currency: body.currency,
@@ -48,6 +52,6 @@ export const orderRoutes = (core: Core) =>
         shippedAt: toDate(body.shipped_at),
         deliveredAt: toDate(body.delivered_at),
       });
-      return c.json(toJson(order), 200);
+      return c.json(toJson(order), created ? 201 : 200);
     },
   );

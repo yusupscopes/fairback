@@ -1,3 +1,4 @@
+import { createTestDb } from "@workspace/db/testing";
 import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createJobs } from "./jobs";
@@ -44,13 +45,20 @@ describe("jobs", () => {
   });
 
   it("can start in several processes at once, on an empty database", async () => {
-    const other = await createTestCore();
-    const more = Array.from({ length: 3 }, () =>
-      createJobs({ databaseUrl: other.url, logger: other.core.logger }),
+    // Not createTestCore(), because that already creates the queue's tables.
+    const { db, url, close } = await createTestDb();
+    const queueTables = () =>
+      db.execute(sql`SELECT 1 FROM pg_namespace WHERE nspname = 'pgboss'`);
+    expect((await queueTables()).rows).toHaveLength(0);
+
+    const { logger } = test.core;
+    const all = Array.from({ length: 3 }, () =>
+      createJobs({ databaseUrl: url, logger }),
     );
-    await Promise.all(more.map((jobs) => jobs.start()));
-    await Promise.all(more.map((jobs) => jobs.stop()));
-    await other.close();
+    await Promise.all(all.map((jobs) => jobs.start()));
+    expect((await queueTables()).rows).toHaveLength(1);
+    await Promise.all(all.map((jobs) => jobs.stop()));
+    await close();
   });
 
   it("logs an error with the payment ID when a job runs out of retries", async () => {
