@@ -1,15 +1,13 @@
 import { OpenAPIHono } from "@hono/zod-openapi";
 import { Scalar } from "@scalar/hono-api-reference";
-import { type Core, FairbackError } from "@workspace/core";
+import type { Core } from "@workspace/core";
 import { pingDb } from "@workspace/db";
-import { bodyLimit } from "hono/body-limit";
 import type { ApiEnv } from "./env";
 import { errorResponse, handleError } from "./errors";
-import { requestLog, requireApiKey } from "./middleware";
+import { limitBody, requestLog, requireApiKey } from "./middleware";
 import { orderRoutes } from "./routes/orders";
 import { paymentRoutes } from "./routes/payments";
-
-const MAX_BODY_BYTES = 100 * 1024;
+import { webhookRoutes } from "./routes/webhooks";
 
 /** Builds the API without opening a port, so tests can call it directly. */
 export function createApp(core: Core) {
@@ -29,16 +27,8 @@ export function createApp(core: Core) {
   });
 
   app.use(requestLog(core));
-  app.use(
-    "/v1/*",
-    requireApiKey(core),
-    bodyLimit({
-      maxSize: MAX_BODY_BYTES,
-      onError: () => {
-        throw new FairbackError("invalid_request", "The body is over 100 KB.");
-      },
-    }),
-  );
+  app.route("/", webhookRoutes(core));
+  app.use("/v1/*", requireApiKey(core), limitBody(100));
   app.route("/", orderRoutes(core));
   app.route("/", paymentRoutes(core));
 

@@ -61,6 +61,27 @@ describe("jobs", () => {
     await close();
   });
 
+  it("takes waiting jobs at once, without a pause between them", async () => {
+    const { db, jobs, logger } = test.core;
+    const ids = Array.from({ length: 10 }, (_, i) => `pay_waiting_${i}`);
+    await db.transaction(async (tx) => {
+      for (const payment_id of ids) {
+        await jobs.send(tx, "payment.ensure-session", { payment_id });
+      }
+    });
+    const worker = createJobs({ databaseUrl: test.url, logger, worker: true });
+    await worker.start();
+    const done: string[] = [];
+    await worker.work({
+      "payment.ensure-session": async ({ payment_id }) => {
+        done.push(payment_id);
+      },
+    });
+    // With a pause of 2 seconds after each job, this would take 18 seconds.
+    await expect.poll(() => [...done].sort(), { timeout: 8_000 }).toEqual(ids);
+    await worker.stop();
+  }, 25_000);
+
   it("logs an error with the payment ID when a job runs out of retries", async () => {
     const { db, jobs, logger } = test.core;
     await db.transaction((tx) =>

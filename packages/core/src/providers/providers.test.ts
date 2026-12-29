@@ -269,6 +269,7 @@ describe("stripe adapter answers", () => {
           id: "pi_1",
           object: "payment_intent",
           status: intent,
+          last_payment_error: { code: "card_declined", message: "private" },
         },
       },
     };
@@ -276,6 +277,7 @@ describe("stripe adapter answers", () => {
       sessionId: "cs_test_1",
       paymentId: intent ? "pi_1" : null,
       status: expected,
+      failureCode: expected === "failed" ? "card_declined" : null,
     });
   });
 });

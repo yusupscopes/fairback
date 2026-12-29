@@ -6,6 +6,13 @@ import type { Logger } from "./logger";
 /** What each job needs to know. IDs only, because dead jobs are logged. */
 type JobData = {
   "payment.ensure-session": { payment_id: string };
+  "webhook.process": {
+    webhook_event_id: number;
+    payment_id: string;
+    session_id: string;
+  };
+  reconcile: Record<string, never>;
+  cleanup: Record<string, never>;
 };
 export type JobName = keyof JobData;
 export type JobHandlers = {
@@ -21,6 +28,21 @@ const queues: Record<JobName, QueueOptions> = {
     retryBackoff: true,
     expireInSeconds: 60,
   },
+  // The next run covers a failed one. At worst, 100 calls of 10 seconds, 5 at once, take 200 seconds.
+  reconcile: { retryLimit: 0, expireInSeconds: 240 },
+  cleanup: { retryLimit: 0, expireInSeconds: 240 },
+  // One to two hours of tries. Only a webhook can report a late success, so it waits out an outage.
+  "webhook.process": {
+    retryLimit: 8,
+    retryDelay: 15,
+    retryBackoff: true,
+    expireInSeconds: 60,
+  },
+};
+/** Cron times, in UTC. */
+const schedules: Partial<Record<JobName, string>> = {
+  reconcile: "*/5 * * * *",
+  cleanup: "0 3 * * *",
 };
 const jobNames = Object.keys(queues) as JobName[];
 const deadLetterOf = (name: JobName) => `${name}.dead`;
@@ -73,28 +95,44 @@ export function createJobs(options: JobsOptions) {
       if (!id) throw new Error(`The job ${name} wasn't saved`);
     },
 
-    /** Starts taking jobs. */
-    async work(handlers: JobHandlers) {
-      const poll = { pollingIntervalSeconds: pollSeconds };
-      for (const name of jobNames) {
-        await boss.work<JobData[JobName]>(name, poll, async ([job]) => {
+    /** Starts taking jobs. `onDead` runs after a job has used all its tries. */
+    async work(
+      handlers: Partial<JobHandlers>,
+      onDead: Partial<JobHandlers> = {},
+    ) {
+      const poll = {
+        pollingIntervalSeconds: pollSeconds,
+        // Otherwise it also waits between jobs that are ready, so 30 a minute at most.
+        burstWhenBatchFull: true,
+      };
+      const workOn = async <Name extends JobName>(name: Name) => {
+        const handler = handlers[name];
+        if (!handler) return;
+        const logOf = (data: JobData[Name]) =>
+          logger.child({ ...data, queue: name });
+        await boss.work<JobData[Name]>(name, poll, async ([job]) => {
           if (!job) return;
           try {
-            await handlers[name](job.data);
+            await handler(job.data);
           } catch (err) {
-            logger.warn({ ...job.data, queue: name, err }, "Job try failed");
+            logOf(job.data).warn({ err }, "Job try failed");
             throw err;
           }
         });
-        await boss.work<JobData[JobName]>(
+        await boss.work<JobData[Name]>(
           deadLetterOf(name),
           poll,
-          async ([job]) =>
-            logger.error(
-              { ...job?.data, queue: name },
-              "Job ran out of retries",
-            ),
+          async ([job]) => {
+            if (!job) return;
+            logOf(job.data).error("Job ran out of retries");
+            await onDead[name]?.(job.data);
+          },
         );
+      };
+      for (const name of jobNames) {
+        await workOn(name);
+        const cron = schedules[name];
+        if (cron && handlers[name]) await boss.schedule(name, cron, {});
       }
     },
 

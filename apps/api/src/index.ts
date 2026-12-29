@@ -12,6 +12,9 @@ const env = loadEnv(
       .min(1)
       .max(65535)
       .default(4000),
+    STRIPE_WEBHOOK_SECRET: z
+      .string()
+      .startsWith("whsec_", "is not a whsec_ secret"),
   }),
 );
 const core = await createCore("api", env);

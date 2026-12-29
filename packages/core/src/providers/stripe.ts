@@ -5,6 +5,7 @@ import {
   ProviderRejectedError,
   ProviderSetupError,
   ProviderUnclearError,
+  type ProviderWebhook,
 } from "./types";
 
 /**
@@ -53,9 +54,27 @@ function readStatus(
   return failed ? "failed" : "pending";
 }
 
+/** Finds the checkout an event is about. Other apps on the same Stripe account send events too. */
+function readCheckout(event: Stripe.Event): ProviderWebhook["checkout"] {
+  switch (event.type) {
+    case "checkout.session.completed":
+    case "checkout.session.async_payment_succeeded":
+    case "checkout.session.async_payment_failed":
+    case "checkout.session.expired": {
+      const { id, client_reference_id } = event.data.object;
+      return client_reference_id
+        ? { paymentId: client_reference_id, sessionId: id }
+        : undefined;
+    }
+  }
+}
+
 export function createStripeProvider(
   secretKey: string,
-  config: Stripe.StripeConfig = {},
+  {
+    webhookSecret,
+    ...config
+  }: Stripe.StripeConfig & { webhookSecret?: string } = {},
 ): PaymentProvider {
   const stripe = new Stripe(secretKey, {
     timeout: 10_000,
@@ -115,11 +134,38 @@ export function createStripeProvider(
         typeof session.payment_intent === "string"
           ? null
           : session.payment_intent;
+      const status = readStatus(session, intent);
       return {
         sessionId: session.id,
         paymentId: intent?.id ?? null,
-        status: readStatus(session, intent),
+        status,
+        failureCode:
+          status === "failed"
+            ? (intent?.last_payment_error?.code ?? "payment_failed")
+            : null,
       };
+    },
+
+    verifyWebhook(rawBody, signature) {
+      if (!webhookSecret) throw new Error("STRIPE_WEBHOOK_SECRET is not set");
+      try {
+        const event = stripe.webhooks.constructEvent(
+          rawBody,
+          signature,
+          webhookSecret,
+        );
+        return {
+          id: event.id,
+          type: event.type,
+          payload: event,
+          checkout: readCheckout(event),
+        };
+      } catch (error) {
+        // The error holds the whole body, so it goes no further.
+        if (error instanceof Stripe.errors.StripeSignatureVerificationError)
+          return undefined;
+        throw error;
+      }
     },
   };
 }

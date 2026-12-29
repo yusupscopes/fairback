@@ -1,4 +1,4 @@
-import { createApiKey } from "@workspace/core";
+import { createApiKey, type ProviderName } from "@workspace/core";
 import { createTestCore } from "@workspace/core/testing";
 import { createApp } from "./app";
 
@@ -7,8 +7,8 @@ import { createApp } from "./app";
 export const readJson = (response: Response): Promise<any> => response.json();
 
 /** The API with a real Postgres, the fake provider and one API key. */
-export async function createTestApi() {
-  const test = await createTestCore();
+export async function createTestApi(provider?: ProviderName) {
+  const test = await createTestCore(provider);
   const app = createApp(test.core);
   const { id: apiKeyId, key } = await createApiKey(test.core.db, "test");
 

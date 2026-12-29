@@ -23,6 +23,17 @@ export type ProviderPayment = {
   /** The provider's own payment ID, once there is one. Refunds need it. */
   paymentId: string | null;
   status: Exclude<PaymentStatus, "created">;
+  /** Why it failed. Only set for a failed payment. */
+  failureCode: string | null;
+};
+
+/** A webhook with a correct signature. */
+export type ProviderWebhook = {
+  id: string;
+  type: string;
+  payload: unknown;
+  /** Our payment ID and the checkout it is about. Nothing for events that Fairback doesn't use. */
+  checkout?: { paymentId: string; sessionId: string };
 };
 
 /** Failures are always a `ProviderRejectedError` or a `ProviderUnclearError`. */
@@ -31,6 +42,11 @@ export type PaymentProvider = {
   /** Safe to repeat: the same payment always gives the same session. */
   createCheckout(input: CheckoutInput): Promise<Checkout>;
   getPayment(sessionId: string): Promise<ProviderPayment>;
+  /** Returns nothing if the signature is missing, wrong or old. */
+  verifyWebhook(
+    rawBody: Uint8Array,
+    signature: string,
+  ): ProviderWebhook | undefined;
 };
 
 /** The provider said no. Calling again gives the same answer. */
