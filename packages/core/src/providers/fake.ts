@@ -34,7 +34,12 @@ export function createFakeProvider() {
       expiresAt: new Date(seconds * 1000),
     };
     answers.set(input.paymentId, { request, checkout });
-    sessions.set(sessionId, { sessionId, paymentId: null, status: "pending" });
+    sessions.set(sessionId, {
+      sessionId,
+      paymentId: null,
+      status: "pending",
+      failureCode: null,
+    });
     return checkout;
   }
 
@@ -46,6 +51,17 @@ export function createFakeProvider() {
     /** Makes the next `createCheckout` fail, before or after it does the work. */
     failNext(fault: Fault) {
       nextFault = fault;
+    },
+
+    /** Ends a checkout, as if the customer paid or didn't. */
+    settle(sessionId: string, status: "succeeded" | "failed" | "expired") {
+      const session = sessions.get(sessionId);
+      if (!session) throw new Error(`There is no session ${sessionId}`);
+      session.status = status;
+      session.failureCode = status === "failed" ? "card_declined" : null;
+      if (status !== "expired") {
+        session.paymentId = sessionId.replace("cs_fake_", "pi_fake_");
+      }
     },
 
     async createCheckout(input) {
@@ -64,6 +80,9 @@ export function createFakeProvider() {
       if (!payment) throw new ProviderRejectedError("resource_missing");
       return { ...payment };
     },
+
+    // Nothing sends webhooks for the fake provider, so none can be real.
+    verifyWebhook: () => undefined,
   } satisfies PaymentProvider & Record<string, unknown>;
 }
 

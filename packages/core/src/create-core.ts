@@ -12,7 +12,7 @@ import {
 /** Connects one app to the database, the job queue and the providers. */
 export async function createCore(
   app: "api" | "worker",
-  env: BaseEnv,
+  env: BaseEnv & { STRIPE_WEBHOOK_SECRET?: string },
 ): Promise<Core> {
   const logger = createLogger(app);
   const jobs = createJobs({
@@ -26,7 +26,9 @@ export async function createCore(
     jobs,
     logger,
     providers: createProviders([
-      createStripeProvider(env.STRIPE_SECRET_KEY),
+      createStripeProvider(env.STRIPE_SECRET_KEY, {
+        webhookSecret: env.STRIPE_WEBHOOK_SECRET,
+      }),
       ...(env.ENABLE_FAKE_PROVIDER ? [createFakeProvider()] : []),
     ]),
   };
