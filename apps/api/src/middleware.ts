@@ -5,6 +5,7 @@ import {
   FairbackError,
   newId,
 } from "@workspace/core";
+import { bodyLimit } from "hono/body-limit";
 import { createMiddleware } from "hono/factory";
 import type { ApiEnv } from "./env";
 
@@ -27,6 +28,17 @@ export const requestLog = (core: Core) =>
       },
       "Request",
     );
+  });
+
+export const limitBody = (kilobytes: number) =>
+  bodyLimit({
+    maxSize: kilobytes * 1024,
+    onError: () => {
+      throw new FairbackError(
+        "invalid_request",
+        `The body is over ${kilobytes} KB.`,
+      );
+    },
   });
 
 /** Lets only valid API keys through, up to 100 requests a minute each. */
