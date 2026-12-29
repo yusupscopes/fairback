@@ -1,5 +1,6 @@
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
+import Stripe from "stripe";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { baseEnv, parseEnv } from "../env";
 import { newId } from "../ids";
@@ -116,6 +117,23 @@ describe.each([
   });
 });
 
+it.runIf(testStripe)(
+  "gets a page from Stripe that shows the price in USD only",
+  async () => {
+    const { sessionId } = await createStripeProvider(stripeKey).createCheckout(
+      checkout(),
+    );
+    const session = await new Stripe(stripeKey).checkout.sessions.retrieve(
+      sessionId,
+    );
+    expect(session).toMatchObject({
+      adaptive_pricing: { enabled: false },
+      currency: "usd",
+      amount_total: 4500,
+    });
+  },
+);
+
 describe("fake adapter faults", () => {
   it("times out before doing the work", async () => {
     const fake = createFakeProvider();
@@ -219,6 +237,15 @@ describe("stripe adapter answers", () => {
     errorAnswer(500, { type: "api_error" });
     await stripe.createCheckout(input).catch(() => {});
     expect(requests[0]?.headers["idempotency-key"]).toBe(input.paymentId);
+  });
+
+  it("tells Stripe not to show the price in the customer's own currency", async () => {
+    const stripe = provider();
+    errorAnswer(500, { type: "api_error" });
+    await stripe.createCheckout(checkout()).catch(() => {});
+    const sent = new URLSearchParams(requests[0]?.body);
+    expect(sent.get("adaptive_pricing[enabled]")).toBe("false");
+    expect(sent.get("line_items[0][price_data][currency]")).toBe("usd");
   });
 
   it.each([
