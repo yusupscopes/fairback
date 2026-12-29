@@ -75,7 +75,11 @@ export function createJobs(options: JobsOptions) {
 
     /** Starts taking jobs. */
     async work(handlers: JobHandlers) {
-      const poll = { pollingIntervalSeconds: pollSeconds };
+      const poll = {
+        pollingIntervalSeconds: pollSeconds,
+        // Otherwise it also waits between jobs that are ready, so 30 a minute at most.
+        burstWhenBatchFull: true,
+      };
       for (const name of jobNames) {
         await boss.work<JobData[JobName]>(name, poll, async ([job]) => {
           if (!job) return;
