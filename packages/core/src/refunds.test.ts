@@ -564,6 +564,28 @@ it("the failure of an old attempt never ends a newer one that is being sent", as
   expect(await reserved(paymentId)).toBe(1000);
 });
 
+it("an old attempt that is still on its way says nothing about a newer one", async () => {
+  const { id } = await retriedTooEarly();
+  test.fake.settleRefund(id, "pending");
+  await sendSecondAttempt(id, async () => {
+    await webhookFor(id);
+    expect(await read(id)).toMatchObject({
+      status: "processing",
+      providerRefundId: null,
+    });
+    await giveUpRefund(test.core, id);
+    await webhookFor(id);
+    expect(await read(id)).toMatchObject({
+      status: "needs_review",
+      providerRefundId: null,
+    });
+  });
+  expect(await read(id)).toMatchObject({
+    status: "succeeded",
+    providerRefundId: expect.stringMatching(/:2$/),
+  });
+});
+
 it("goes on with a newer attempt when only the old one is there, as failed", async () => {
   const { id } = await retriedTooEarly();
   test.fake.settleRefund(id, "failed");
@@ -702,6 +724,31 @@ it("a refusal changes nothing when a webhook already saved the refund as paid", 
     failureCode: null,
   });
   expect(await reserved(paymentId)).toBe(1000);
+});
+
+it("takes a refund out of review when the running call says that it is on its way", async () => {
+  const { id } = await createTestRefund(test);
+  const { createRefund } = test.fake;
+  test.fake.startNextRefundAs("pending");
+  vi.spyOn(
+    test.core.providers.get("fake"),
+    "createRefund",
+  ).mockImplementationOnce(async (input) => {
+    await giveUpRefund(test.core, id);
+    expect((await read(id)).status).toBe("needs_review");
+    return createRefund(input);
+  });
+  await executeRefund(test.core, id);
+  expect(await read(id)).toMatchObject({
+    status: "processing",
+    providerRefundId: expect.stringMatching(/^re_/),
+  });
+  expect(await timeline(id)).toEqual([
+    "refund.created by api",
+    "refund.processing by api",
+    "refund.needs_review by api",
+    "refund.processing by api",
+  ]);
 });
 
 it("doesn't give up on a refund when its answer is saved at the same moment", async () => {

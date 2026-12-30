@@ -443,30 +443,29 @@ async function savePending(
   answer: ProviderRefund,
   actor: Actor,
 ) {
-  if (refund.status === "needs_review") {
-    await core.db.transaction((tx) =>
-      changeStatus(
-        tx,
-        refund,
-        "processing",
-        actor,
-        valuesOf(answer),
-        isLatest(answer),
-      ),
+  await core.db.transaction(async (tx) => {
+    // It may have gone into review while the provider was working on our call.
+    const leftReview = await changeStatus(
+      tx,
+      refund,
+      "processing",
+      actor,
+      valuesOf(answer),
+      isLatest(answer),
     );
-    return;
-  }
-  await core.db
-    .update(refunds)
-    .set({ providerRefundId: answer.id })
-    .where(
-      and(
-        eq(refunds.id, refund.id),
-        inArray(refunds.status, ["processing", "needs_review"]),
-        isNull(refunds.providerRefundId),
-        isLatest(answer),
-      ),
-    );
+    if (leftReview) return;
+    await tx
+      .update(refunds)
+      .set({ providerRefundId: answer.id })
+      .where(
+        and(
+          eq(refunds.id, refund.id),
+          eq(refunds.status, "processing"),
+          isNull(refunds.providerRefundId),
+          isLatest(answer),
+        ),
+      );
+  });
   const [failed] = await core.db
     .select({ id: refunds.id })
     .from(refunds)
