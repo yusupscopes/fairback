@@ -27,6 +27,27 @@ export type ProviderPayment = {
   failureCode: string | null;
 };
 
+/** Every value must come from the saved refund, so that a repeated call is exactly the same. */
+export type RefundInput = {
+  refundId: string;
+  /** A new number makes a new refund, even if an earlier one exists. */
+  attempt: number;
+  /** The provider's own payment ID. */
+  paymentId: string;
+  amount: number;
+};
+
+export type ProviderRefund = {
+  /** The provider's own refund ID. */
+  id: string;
+  /** The attempt that made it. */
+  attempt: number;
+  /** `pending` means that the provider accepted it, and the money is still on its way. */
+  status: "pending" | "succeeded" | "failed";
+  /** Why it failed. Only set for a failed refund. */
+  failureCode: string | null;
+};
+
 /** A webhook with a correct signature. */
 export type ProviderWebhook = {
   id: string;
@@ -34,6 +55,8 @@ export type ProviderWebhook = {
   payload: unknown;
   /** Our payment ID and the checkout it is about. Nothing for events that Fairback doesn't use. */
   checkout?: { paymentId: string; sessionId: string };
+  /** Our refund ID. Null for a refund that Fairback didn't make. */
+  refund?: { refundId: string | null };
 };
 
 /** Failures are always a `ProviderRejectedError` or a `ProviderUnclearError`. */
@@ -42,12 +65,31 @@ export type PaymentProvider = {
   /** Safe to repeat: the same payment always gives the same session. */
   createCheckout(input: CheckoutInput): Promise<Checkout>;
   getPayment(sessionId: string): Promise<ProviderPayment>;
+  /**
+   * Safe to repeat for less than 24 hours: the same refund and attempt never give two refunds. It
+   * only counts as rejected if it is certain that this call made no refund.
+   */
+  createRefund(input: RefundInput): Promise<ProviderRefund>;
+  /** Looks for a refund by our own ID. See `chooseRefund` for which one it returns. */
+  findRefund(
+    input: Pick<RefundInput, "refundId" | "paymentId">,
+  ): Promise<ProviderRefund | undefined>;
   /** Returns nothing if the signature is missing, wrong or old. */
   verifyWebhook(
     rawBody: Uint8Array,
     signature: string,
   ): ProviderWebhook | undefined;
 };
+
+/** Of one refund's attempts, the newest that didn't fail. If all failed, the newest. */
+export function chooseRefund(
+  attempts: ProviderRefund[],
+): ProviderRefund | undefined {
+  const newestFirst = attempts.toSorted((a, b) => b.attempt - a.attempt);
+  return (
+    newestFirst.find(({ status }) => status !== "failed") ?? newestFirst[0]
+  );
+}
 
 /** The provider said no. Calling again gives the same answer. */
 export class ProviderRejectedError extends Error {

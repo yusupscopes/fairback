@@ -1,5 +1,7 @@
+import { execFile } from "node:child_process";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
+import { promisify } from "node:util";
 import Stripe from "stripe";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { baseEnv, parseEnv } from "../env";
@@ -12,6 +14,7 @@ import {
   ProviderRejectedError,
   ProviderSetupError,
   ProviderUnclearError,
+  type RefundInput,
 } from ".";
 
 const checkout = (change: Partial<CheckoutInput> = {}): CheckoutInput => ({
@@ -25,6 +28,47 @@ const checkout = (change: Partial<CheckoutInput> = {}): CheckoutInput => ({
   ...change,
 });
 
+const refund = (
+  paymentId: string,
+  change: Partial<RefundInput> = {},
+): RefundInput => ({
+  refundId: newId("ref"),
+  attempt: 1,
+  paymentId,
+  amount: 1000,
+  ...change,
+});
+
+/** A paid payment of $45.00 at the fake provider. */
+async function payFake() {
+  const provider = createFakeProvider();
+  const { sessionId } = await provider.createCheckout(checkout());
+  provider.settle(sessionId, "succeeded");
+  const { paymentId } = await provider.getPayment(sessionId);
+  return { provider, paymentId: paymentId ?? "" };
+}
+
+/**
+ * A paid payment of $45.00 at Stripe. Nobody can pay on Stripe's page in a test, and the app's key
+ * may not charge a card, so this uses the Stripe CLI. Log it in to the sandbox of the key.
+ */
+async function payStripe(paymentMethod = "pm_card_visa") {
+  const { stdout } = await promisify(execFile)("stripe", [
+    "payment_intents",
+    "create",
+    "--amount=4500",
+    "--currency=usd",
+    `--payment-method=${paymentMethod}`,
+    "--confirm",
+    "-d",
+    "automatic_payment_methods[enabled]=true",
+    "-d",
+    "automatic_payment_methods[allow_redirects]=never",
+  ]);
+  const { id } = JSON.parse(stdout.slice(stdout.indexOf("{")));
+  return { provider: createStripeProvider(stripeKey), paymentId: String(id) };
+}
+
 // Both adapters must behave the same. "pnpm test:stripe" adds the real Stripe test mode, and
 // fails if the key is missing or live.
 const testStripe = process.env.TEST_STRIPE === "true";
@@ -33,13 +77,19 @@ const stripeKey = testStripe
   : "";
 
 describe.each([
-  { name: "fake", run: true, create: () => createFakeProvider() },
+  {
+    name: "fake",
+    run: true,
+    create: () => createFakeProvider(),
+    pay: payFake,
+  },
   {
     name: "stripe",
     run: testStripe,
     create: () => createStripeProvider(stripeKey),
+    pay: () => payStripe(),
   },
-])("$name adapter", ({ run, create }) => {
+])("$name adapter", ({ run, create, pay }) => {
   const test = it.runIf(run);
 
   test("creates a checkout page that ends when we asked", async () => {
@@ -115,7 +165,91 @@ describe.each([
     await provider.createCheckout(checkout({ description: "é✓".repeat(250) }));
     await provider.createCheckout(checkout({ description: null }));
   });
+
+  test("refunds part of a payment, and finds the refund by our own ID", async () => {
+    const { provider, paymentId } = await pay();
+    const input = refund(paymentId, { attempt: 2 });
+    const { refundId } = input;
+    expect(await provider.findRefund({ refundId, paymentId })).toBe(undefined);
+    const made = await provider.createRefund(input);
+    expect(made).toEqual({
+      id: expect.stringMatching(/^re_/),
+      attempt: 2,
+      status: "succeeded",
+      failureCode: null,
+    });
+    expect(await provider.findRefund({ refundId, paymentId })).toEqual(made);
+    expect(
+      await provider.findRefund({ refundId: newId("ref"), paymentId }),
+    ).toBe(undefined);
+  });
+
+  test("makes one refund from repeated calls with one attempt number", async () => {
+    const { provider, paymentId } = await pay();
+    // For the full amount, so a second refund would be refused.
+    const input = refund(paymentId, { amount: 4500 });
+    const first = await provider.createRefund(input);
+    expect(await provider.createRefund({ ...input })).toEqual(first);
+    await expect(
+      provider.createRefund({ ...input, attempt: 2 }),
+    ).rejects.toMatchObject({
+      name: "ProviderRejectedError",
+      code: "charge_already_refunded",
+    });
+  });
+
+  test("never makes two refunds, or a rejection, from two calls at once", async () => {
+    const { provider, paymentId } = await pay();
+    const input = refund(paymentId);
+    const results = await Promise.allSettled([
+      provider.createRefund(input),
+      provider.createRefund(input),
+    ]);
+    const made = new Set<string>();
+    for (const result of results) {
+      if (result.status === "fulfilled") made.add(result.value.id);
+      else expect(result.reason).toBeInstanceOf(ProviderUnclearError);
+    }
+    expect(made.size).toBe(1);
+  });
+
+  test("never calls it a rejection when a repeated refund has other values", async () => {
+    const { provider, paymentId } = await pay();
+    const input = refund(paymentId);
+    await provider.createRefund(input);
+    // The first refund exists. A rejection would free its amount for another one.
+    await expect(
+      provider.createRefund({ ...input, amount: 900 }),
+    ).rejects.toBeInstanceOf(ProviderUnclearError);
+  });
+
+  test("rejects a refund of more than what is left", async () => {
+    const { provider, paymentId } = await pay();
+    await provider.createRefund(refund(paymentId, { amount: 4000 }));
+    await expect(
+      provider.createRefund(refund(paymentId, { amount: 501 })),
+    ).rejects.toBeInstanceOf(ProviderRejectedError);
+  });
+
+  test("rejects a refund of a payment it doesn't know", async () => {
+    const provider = create();
+    const unknown = { name: "ProviderRejectedError", code: "resource_missing" };
+    const input = refund("pi_doesnotexist");
+    await expect(provider.createRefund(input)).rejects.toMatchObject(unknown);
+    await expect(provider.findRefund(input)).rejects.toMatchObject(unknown);
+  });
 });
+
+it.runIf(testStripe)(
+  "reads a refund that Stripe hasn't finished as pending",
+  async () => {
+    const { provider, paymentId } = await payStripe("pm_card_pendingRefund");
+    expect(await provider.createRefund(refund(paymentId))).toMatchObject({
+      status: "pending",
+      failureCode: null,
+    });
+  },
+);
 
 it.runIf(testStripe)(
   "gets a page from Stripe that shows the price in USD only",
@@ -159,15 +293,22 @@ describe("fake adapter faults", () => {
 
 describe("stripe adapter answers", () => {
   // A local stand-in for Stripe's server, for answers that test mode can't give on request.
-  let answer: { status: number; body: unknown } | "never" = "never";
-  let requests: { headers: Record<string, unknown>; body: string }[] = [];
+  let answer: { status: number; body: unknown; nextBody?: unknown } | "never" =
+    "never";
+  let requests: {
+    url: string;
+    headers: Record<string, unknown>;
+    body: string;
+  }[] = [];
   const server = createServer(async (request, response) => {
     let body = "";
     for await (const chunk of request) body += chunk;
-    requests.push({ headers: request.headers, body });
+    const { url = "", headers } = request;
+    requests.push({ url, headers, body });
     if (answer === "never") return;
     response.writeHead(answer.status, { "content-type": "application/json" });
-    response.end(JSON.stringify(answer.body));
+    const isNextPage = url.includes("starting_after=");
+    response.end(JSON.stringify(isNextPage ? answer.nextBody : answer.body));
   });
   beforeAll(
     () => new Promise<void>((ready) => server.listen(0, "127.0.0.1", ready)),
@@ -278,6 +419,126 @@ describe("stripe adapter answers", () => {
       paymentId: intent ? "pi_1" : null,
       status: expected,
       failureCode: expected === "failed" ? "card_declined" : null,
+    });
+  });
+
+  describe("for refunds", () => {
+    const stripeRefund = (change: object) => ({
+      id: "re_1",
+      object: "refund",
+      status: "succeeded",
+      metadata: { refund_id: "ref_1", attempt: "1" },
+      ...change,
+    });
+    const page = (data: object[], has_more = false) => ({
+      object: "list",
+      url: "/v1/refunds",
+      has_more,
+      data,
+    });
+    const find = { refundId: "ref_1", paymentId: "pi_1" };
+
+    it("sends our refund ID, the attempt number and Stripe's payment ID", async () => {
+      const stripe = provider();
+      answer = { status: 200, body: stripeRefund({}) };
+      await stripe.createRefund(refund("pi_1", { refundId: "ref_1" }));
+      await stripe.createRefund(
+        refund("pi_1", { refundId: "ref_1", attempt: 2 }),
+      );
+      expect(requests.map((sent) => sent.headers["idempotency-key"])).toEqual([
+        "ref_1:1",
+        "ref_1:2",
+      ]);
+      expect(
+        Object.fromEntries(new URLSearchParams(requests[0]?.body)),
+      ).toEqual({
+        payment_intent: "pi_1",
+        amount: "1000",
+        "metadata[refund_id]": "ref_1",
+        "metadata[attempt]": "1",
+      });
+    });
+
+    it.each([
+      ["succeeded", undefined, "succeeded", null],
+      ["pending", undefined, "pending", null],
+      ["requires_action", undefined, "pending", null],
+      ["failed", "lost_or_stolen_card", "failed", "lost_or_stolen_card"],
+      ["canceled", undefined, "failed", "canceled"],
+      // A status that Stripe adds later must not count as the end.
+      ["something_new", undefined, "pending", null],
+    ])("reads a %s refund (%s) as %s", async (status, failure_reason, expected, failureCode) => {
+      const stripe = provider();
+      answer = { status: 200, body: stripeRefund({ status, failure_reason }) };
+      expect(await stripe.createRefund(refund("pi_1"))).toEqual({
+        id: "re_1",
+        attempt: 1,
+        status: expected,
+        failureCode,
+      });
+    });
+
+    it.each([
+      // An earlier call with this key arrived, so the refund may exist.
+      [400, "idempotency_error"],
+      [408, "api_error"],
+      [409, "invalid_request_error"],
+      [424, "api_error"],
+      [429, "invalid_request_error"],
+      [500, "api_error"],
+    ])("never takes %i %s for a refusal, because that frees the amount", async (status, type) => {
+      const stripe = provider();
+      errorAnswer(status, { type, message: "private" });
+      const failure = await stripe.createRefund(refund("pi_1")).catch((e) => e);
+      expect(failure).toBeInstanceOf(ProviderUnclearError);
+      expect(failure.message).not.toContain("private");
+    });
+
+    it("looks through every page", async () => {
+      const stripe = provider();
+      answer = {
+        status: 200,
+        body: page([stripeRefund({ id: "re_other", metadata: {} })], true),
+        nextBody: page([stripeRefund({ id: "re_ours" })]),
+      };
+      expect(await stripe.findRefund(find)).toMatchObject({ id: "re_ours" });
+      expect(requests).toHaveLength(2);
+      expect(requests[0]?.url).toContain("payment_intent=pi_1");
+    });
+
+    it("prefers a refund that didn't fail, after a person sent it again", async () => {
+      const stripe = provider();
+      answer = {
+        status: 200,
+        body: page([
+          stripeRefund({ id: "re_failed", status: "failed" }),
+          stripeRefund({ id: "re_paid" }),
+        ]),
+      };
+      expect(await stripe.findRefund(find)).toMatchObject({ id: "re_paid" });
+    });
+
+    it("finds the newest attempt when all of them failed", async () => {
+      const stripe = provider();
+      const failed = (attempt: string) =>
+        stripeRefund({
+          id: `re_${attempt}`,
+          status: "failed",
+          metadata: { refund_id: "ref_1", attempt },
+        });
+      answer = { status: 200, body: page([failed("1"), failed("2")]) };
+      expect(await stripe.findRefund(find)).toMatchObject({
+        id: "re_2",
+        attempt: 2,
+      });
+    });
+
+    it("gives no answer when it can't read the list", async () => {
+      const stripe = provider();
+      errorAnswer(500, { type: "api_error", message: "private" });
+      await expect(stripe.findRefund(find)).rejects.toBeInstanceOf(
+        ProviderUnclearError,
+      );
     });
   });
 });
