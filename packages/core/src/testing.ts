@@ -3,13 +3,14 @@ import { createTestDb } from "@workspace/db/testing";
 import type { Core } from "./context";
 import { createJobs } from "./jobs";
 import { createLogger } from "./logger";
-import { createPayment } from "./payments";
+import { createPayment, getPayment, syncPayment } from "./payments";
 import {
   createFakeProvider,
   createProviders,
   createStripeProvider,
   type ProviderName,
 } from "./providers";
+import { createRefund, type NewRefund } from "./refunds";
 
 const WEBHOOK_SECRET = "whsec_test";
 
@@ -61,6 +62,32 @@ export async function createTestPayment(core: Core) {
     },
   });
   return payment;
+}
+
+/** Creates a payment of $45.00 that the customer has paid. */
+export async function createPaidPayment({ core, fake }: TestCore) {
+  const payment = await createTestPayment(core);
+  fake.settle(payment.providerSessionId ?? "", "succeeded");
+  await syncPayment(core, payment, "webhook");
+  return getPayment(core, payment.id);
+}
+
+/** Creates a refund of $10.00 without sending it to the provider, on a new payment by default. */
+export async function createTestRefund(
+  test: TestCore,
+  change: Partial<NewRefund> = {},
+) {
+  const { refund } = await createRefund(test.core, {
+    apiKeyId: "key_test",
+    idempotency: { key: randomUUID(), requestHash: "hash" },
+    refund: {
+      paymentId: change.paymentId ?? (await createPaidPayment(test)).id,
+      amount: 1000,
+      reason: "Damaged",
+      ...change,
+    },
+  });
+  return refund;
 }
 
 /** The body of a Stripe webhook about a checkout. */

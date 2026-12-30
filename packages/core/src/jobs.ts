@@ -16,6 +16,7 @@ type JobData = {
     payment_id: string;
     session_id: string;
   };
+  "refund.execute": { refund_id: string };
   reconcile: Record<string, never>;
   cleanup: Record<string, never>;
 };
@@ -33,6 +34,14 @@ const queues: Record<JobName, QueueOptions> = {
   "payment.ensure-session": {
     retryLimit: 5,
     retryDelay: 15,
+    retryBackoff: true,
+    expireInSeconds: 60,
+  },
+  // Never under 60 seconds between tries: that is how long Stripe gets to finish a refund before we
+  // look for it. With the doubling, the tries take 30 to 60 minutes.
+  "refund.execute": {
+    retryLimit: 5,
+    retryDelay: 60,
     retryBackoff: true,
     expireInSeconds: 60,
   },

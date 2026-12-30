@@ -1,7 +1,7 @@
-import { payments } from "@workspace/db";
+import { payments, refunds } from "@workspace/db";
 import { expect, it } from "vitest";
 import { newId } from "./ids";
-import { canChangePayment } from "./status";
+import { canChangePayment, canChangeRefund } from "./status";
 
 it("allows exactly the payment changes in SPEC.md section 7", () => {
   const statuses = payments.status.enumValues;
@@ -18,6 +18,26 @@ it("allows exactly the payment changes in SPEC.md section 7", () => {
     "pending > expired",
     "pending > failed",
     "pending > succeeded",
+  ]);
+});
+
+it("allows exactly the refund changes in SPEC.md section 8", () => {
+  const statuses = refunds.status.enumValues;
+  const allowed = statuses.flatMap((from) =>
+    statuses
+      .filter((to) => canChangeRefund(from, to))
+      .map((to) => `${from} > ${to}`),
+  );
+  expect(allowed.sort()).toEqual([
+    "failed > succeeded",
+    "needs_review > failed",
+    "needs_review > processing",
+    "needs_review > succeeded",
+    "pending > processing",
+    "processing > failed",
+    "processing > needs_review",
+    "processing > succeeded",
+    "succeeded > failed",
   ]);
 });
 
