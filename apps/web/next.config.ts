@@ -1,11 +1,20 @@
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { NextConfig } from "next";
+
+const root = join(import.meta.dirname, "../..");
+
+// Next.js only looks for .env in this folder, but all apps share the one in the root.
+const envFile = join(root, ".env");
+if (process.env.NODE_ENV === "development" && existsSync(envFile)) {
+  process.loadEnvFile(envFile);
+}
 
 const nextConfig: NextConfig = {
   transpilePackages: ["@workspace/ui", "@workspace/core", "@workspace/db"],
   // The Docker image only needs the files Next.js traces, also from packages/.
   output: "standalone",
-  outputFileTracingRoot: join(import.meta.dirname, "../.."),
+  outputFileTracingRoot: root,
 };
 
 export default nextConfig;
