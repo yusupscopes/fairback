@@ -1,5 +1,5 @@
 import { z } from "@hono/zod-openapi";
-import { orders, payments } from "@workspace/db";
+import { orders, payments, refunds } from "@workspace/db";
 import { createSchemaFactory } from "drizzle-zod";
 
 const { createInsertSchema } = createSchemaFactory({ zodInstance: z });
@@ -52,6 +52,11 @@ const order = createInsertSchema(orders, {
   id: () => text(255),
   customerId: () => text(255),
 }).shape;
+const refund = createInsertSchema(refunds, {
+  paymentId: () => text(255),
+  amount: () => cents.positive(),
+  reason: () => text(500),
+}).shape;
 
 export const NewPaymentBody = z
   .strictObject({
@@ -65,6 +70,18 @@ export const NewPaymentBody = z
     metadata: z.record(text(255), text(500)).default({}),
   })
   .openapi("NewPayment");
+
+export const NewRefundBody = z
+  .strictObject({
+    payment_id: refund.paymentId,
+    // Not nullable: only a missing amount may mean "everything".
+    amount: refund.amount.optional().openapi({
+      description:
+        "Whole cents: 1050 is $10.50. Leave it out to refund everything that is left",
+    }),
+    reason: refund.reason,
+  })
+  .openapi("NewRefund");
 
 export const OrderBody = z
   .strictObject({
@@ -91,6 +108,8 @@ export const OrderParams = z.object({ id: order.id });
 
 export const PaymentParams = z.object({ id: text(255) });
 
+export const RefundParams = z.object({ id: text(255) });
+
 export const PaymentResponse = z
   .object({
     id: z.string().openapi({ example: "pay_0f8c2d41b6a94e0c8d5b7f3a1e6c9d20" }),
@@ -108,6 +127,22 @@ export const PaymentResponse = z
     created_at: time,
   })
   .openapi("Payment");
+
+export const RefundResponse = z
+  .object({
+    id: z.string().openapi({ example: "ref_5b1e7a90c3d24f68a1b0c9d8e7f60123" }),
+    payment_id: z.string(),
+    status: z.enum(refunds.status.enumValues).openapi({
+      description:
+        "`processing` until Stripe has finished it. `needs_review` means that a person has to check it",
+    }),
+    amount: cents,
+    currency: z.string().openapi({ example: "USD" }),
+    reason: z.string(),
+    failure_code: z.string().nullable(),
+    created_at: time,
+  })
+  .openapi("Refund");
 
 export const PaymentListResponse = z
   .object({
