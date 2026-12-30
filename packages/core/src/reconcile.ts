@@ -1,10 +1,13 @@
-import { payments } from "@workspace/db";
+import { payments, refunds } from "@workspace/db";
 import { and, inArray, lt, sql } from "drizzle-orm";
 import type { Core } from "./context";
 import { ensureSession, failWithoutCheckout, syncPayment } from "./payments";
 import { ProviderSetupError, ProviderUnclearError } from "./providers";
+import { executeRefund } from "./refunds";
 
 const MAX_PAYMENTS = 100;
+/** Half as many, because a refund can need two calls. */
+const MAX_REFUNDS = 50;
 const CALLS_AT_ONCE = 5;
 
 type OpenPayment = Awaited<ReturnType<typeof findOpenPayments>>[number];
@@ -26,34 +29,83 @@ const findOpenPayments = ({ db }: Core) =>
     .orderBy(sql`random()`)
     .limit(MAX_PAYMENTS);
 
-/** Asks the provider about payments that are open for too long, in case a webhook or job was lost. */
+const findOpenRefunds = ({ db }: Core) =>
+  db
+    .select({ id: refunds.id })
+    .from(refunds)
+    .where(
+      and(
+        inArray(refunds.status, ["pending", "processing"]),
+        lt(refunds.createdAt, sql`now() - interval '15 minutes'`),
+        // Its job is busy with it.
+        lt(refunds.updatedAt, sql`now() - interval '1 minute'`),
+      ),
+    )
+    .orderBy(sql`random()`)
+    .limit(MAX_REFUNDS);
+
+/**
+ * Asks the provider about payments and refunds that are open for too long, in case a webhook or job
+ * was lost.
+ */
 export async function reconcile(core: Core): Promise<void> {
-  const open = await findOpenPayments(core);
+  await Promise.all([
+    findOpenPayments(core).then((open) =>
+      checkAll(core, open, reconcilePayment, ({ payment }) => ({
+        payment_id: payment.id,
+      })),
+    ),
+    findOpenRefunds(core).then((open) =>
+      checkAll(
+        core,
+        open,
+        (core, { id }) => executeRefund(core, id, { actor: "reconcile" }),
+        ({ id }) => ({ refund_id: id }),
+      ),
+    ),
+  ]);
+}
+
+async function reconcilePayment(core: Core, { payment, giveUp }: OpenPayment) {
+  if (payment.status === "pending") {
+    await syncPayment(core, payment, "reconcile");
+  } else if (giveUp) {
+    await failWithoutCheckout(core, payment.id);
+  } else {
+    await ensureSession(core, payment.id, "reconcile");
+  }
+}
+
+async function checkAll<Item>(
+  core: Core,
+  open: Item[],
+  check: (core: Core, item: Item) => Promise<void>,
+  idOf: (item: Item) => object,
+) {
   const checkNext = async () => {
     for (let next = open.pop(); next; next = open.pop()) {
-      await reconcilePayment(core, next);
+      await checkOne(core, next, check, idOf);
     }
   };
   await Promise.all(Array.from({ length: CALLS_AT_ONCE }, checkNext));
 }
 
-async function reconcilePayment(core: Core, { payment, giveUp }: OpenPayment) {
+async function checkOne<Item>(
+  core: Core,
+  item: Item,
+  check: (core: Core, item: Item) => Promise<void>,
+  idOf: (item: Item) => object,
+) {
   try {
-    if (payment.status === "pending") {
-      await syncPayment(core, payment, "reconcile");
-    } else if (giveUp) {
-      await failWithoutCheckout(core, payment.id);
-    } else {
-      await ensureSession(core, payment.id, "reconcile");
-    }
+    await check(core, item);
   } catch (err) {
-    // One payment never stops the others. The next run tries it again.
+    // One failure never stops the others. The next run tries it again.
     const isTemporary =
       err instanceof ProviderUnclearError &&
       !(err instanceof ProviderSetupError);
     core.logger[isTemporary ? "warn" : "error"](
-      { payment_id: payment.id, err },
-      "Couldn't reconcile a payment",
+      { ...idOf(item), err },
+      "Couldn't reconcile",
     );
   }
 }

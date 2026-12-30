@@ -7,6 +7,7 @@ import { errorResponse, handleError } from "./errors";
 import { limitBody, requestLog, requireApiKey } from "./middleware";
 import { orderRoutes } from "./routes/orders";
 import { paymentRoutes } from "./routes/payments";
+import { refundRoutes } from "./routes/refunds";
 import { webhookRoutes } from "./routes/webhooks";
 
 /** Builds the API without opening a port, so tests can call it directly. */
@@ -31,6 +32,7 @@ export function createApp(core: Core) {
   app.use("/v1/*", requireApiKey(core), limitBody(100));
   app.route("/", orderRoutes(core));
   app.route("/", paymentRoutes(core));
+  app.route("/", refundRoutes(core));
 
   app.openAPIRegistry.registerComponent("securitySchemes", "apiKey", {
     type: "http",

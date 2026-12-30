@@ -1,7 +1,9 @@
 import Stripe from "stripe";
 import {
+  chooseRefund,
   type PaymentProvider,
   type ProviderPayment,
+  type ProviderRefund,
   ProviderRejectedError,
   ProviderSetupError,
   ProviderUnclearError,
@@ -9,10 +11,11 @@ import {
 } from "./types";
 
 /**
- * 409 means that another call with the same key is still running, and 429 means "too many calls".
- * Neither says anything about the payment, so both count as "no clear answer".
+ * 408 is a timeout, 409 means that another call with the same key is still running, 424 that a
+ * system behind Stripe failed, and 429 "too many calls". None of them says what happened to the
+ * payment or refund, so they count as "no clear answer".
  */
-const UNCLEAR_STATUSES = [409, 429];
+const UNCLEAR_STATUSES = [408, 409, 424, 429];
 /** Our key is wrong, or lacks a permission. */
 const SETUP_STATUSES = [401, 403];
 
@@ -54,6 +57,18 @@ function readStatus(
   return failed ? "failed" : "pending";
 }
 
+/** A status we don't know counts as "still on its way", because it says nothing about the end. */
+function readRefund(refund: Stripe.Refund): ProviderRefund {
+  const { id, status, failure_reason, metadata } = refund;
+  const attempt = Number(metadata?.attempt ?? 1);
+  if (status === "succeeded") return { id, attempt, status, failureCode: null };
+  if (status === "failed" || status === "canceled") {
+    const failureCode = failure_reason ?? status;
+    return { id, attempt, status: "failed", failureCode };
+  }
+  return { id, attempt, status: "pending", failureCode: null };
+}
+
 /** Finds the checkout an event is about. Other apps on the same Stripe account send events too. */
 function readCheckout(event: Stripe.Event): ProviderWebhook["checkout"] {
   switch (event.type) {
@@ -66,6 +81,16 @@ function readCheckout(event: Stripe.Event): ProviderWebhook["checkout"] {
         ? { paymentId: client_reference_id, sessionId: id }
         : undefined;
     }
+  }
+}
+
+/** Finds the refund an event is about, also one made in Stripe's own dashboard. */
+function readRefundEvent(event: Stripe.Event): ProviderWebhook["refund"] {
+  switch (event.type) {
+    case "refund.created":
+    case "refund.updated":
+    case "refund.failed":
+      return { refundId: event.data.object.metadata?.refund_id ?? null };
   }
 }
 
@@ -146,6 +171,45 @@ export function createStripeProvider(
       };
     },
 
+    async createRefund({ refundId, attempt, paymentId, amount }) {
+      try {
+        const refund = await ask(
+          stripe.refunds.create(
+            {
+              payment_intent: paymentId,
+              amount,
+              metadata: { refund_id: refundId, attempt },
+            },
+            { idempotencyKey: `${refundId}:${attempt}` },
+          ),
+        );
+        return readRefund(refund);
+      } catch (error) {
+        // "This key was used with other values." So an earlier call arrived, and may have made the
+        // refund. As a rejection it would free the amount for a second one.
+        if (
+          error instanceof ProviderRejectedError &&
+          error.code === "idempotency_error"
+        ) {
+          throw new ProviderUnclearError(error.code);
+        }
+        throw error;
+      }
+    },
+
+    async findRefund({ refundId, paymentId }) {
+      const refunds = await ask(
+        stripe.refunds
+          .list({ payment_intent: paymentId, limit: 100 })
+          .autoPagingToArray({ limit: 10_000 }),
+      );
+      return chooseRefund(
+        refunds
+          .filter((refund) => refund.metadata?.refund_id === refundId)
+          .map(readRefund),
+      );
+    },
+
     verifyWebhook(rawBody, signature) {
       if (!webhookSecret) throw new Error("STRIPE_WEBHOOK_SECRET is not set");
       try {
@@ -159,6 +223,7 @@ export function createStripeProvider(
           type: event.type,
           payload: event,
           checkout: readCheckout(event),
+          refund: readRefundEvent(event),
         };
       } catch (error) {
         // The error holds the whole body, so it goes no further.

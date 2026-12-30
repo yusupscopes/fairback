@@ -3,6 +3,7 @@ import {
   idempotencyKeys,
   payments,
   rateLimits,
+  refunds,
   timelineEvents,
 } from "@workspace/db";
 import { eq, sql } from "drizzle-orm";
@@ -11,7 +12,13 @@ import { cleanup } from "./cleanup";
 import { failWithoutCheckout, throwIfNoCheckout } from "./payments";
 import { ProviderSetupError, ProviderUnclearError } from "./providers";
 import { reconcile } from "./reconcile";
-import { createTestCore, createTestPayment, type TestCore } from "./testing";
+import { executeRefund } from "./refunds";
+import {
+  createTestCore,
+  createTestPayment,
+  createTestRefund,
+  type TestCore,
+} from "./testing";
 
 let test: TestCore;
 beforeAll(async () => {
@@ -21,7 +28,9 @@ afterAll(() => test.close());
 beforeEach(async () => {
   vi.restoreAllMocks();
   test.logs.length = 0;
+  test.fake.refundCalls.length = 0;
   await test.core.db.delete(timelineEvents);
+  await test.core.db.delete(refunds);
   await test.core.db.delete(payments);
 });
 
@@ -154,6 +163,103 @@ it("checks at most 100 payments in one run", async () => {
     .mockRejectedValue(new ProviderUnclearError("timeout"));
   await reconcile(test.core);
   expect(getPayment).toHaveBeenCalledTimes(100);
+});
+
+const readRefund = async (id: string) => {
+  const [row] = await test.core.db
+    .select()
+    .from(refunds)
+    .where(eq(refunds.id, id));
+  return row;
+};
+/** Makes a refund older, together with its calls. */
+const makeRefundOlder = (id: string, minutes: number) => {
+  const age = sql`${minutes} * interval '1 minute'`;
+  return test.core.db
+    .update(refunds)
+    .set({
+      createdAt: sql`${refunds.createdAt} - ${age}`,
+      callStartedAt: sql`${refunds.callStartedAt} - ${age}`,
+      updatedAt: sql`${refunds.updatedAt} - ${age}`,
+    })
+    .where(eq(refunds.id, id));
+};
+
+it("finishes refunds that are open for over 15 minutes", async () => {
+  const lostJob = await createTestRefund(test);
+  const young = await createTestRefund(test);
+  const onItsWay = await createTestRefund(test);
+  test.fake.startNextRefundAs("pending");
+  await executeRefund(test.core, onItsWay.id);
+  test.fake.settleRefund(onItsWay.id, "succeeded");
+  const noAnswer = await createTestRefund(test);
+  test.fake.failNextRefund("timeout_after");
+  await expect(executeRefund(test.core, noAnswer.id)).rejects.toThrow();
+  for (const { id } of [lostJob, onItsWay, noAnswer]) {
+    await makeRefundOlder(id, 16);
+  }
+  await makeRefundOlder(young.id, 14);
+
+  await reconcile(test.core);
+  expect((await readRefund(lostJob.id))?.status).toBe("succeeded");
+  expect((await readRefund(onItsWay.id))?.status).toBe("succeeded");
+  expect((await readRefund(noAnswer.id))?.status).toBe("succeeded");
+  expect((await readRefund(young.id))?.status).toBe("pending");
+  expect(await lastEvent(lostJob.paymentId)).toBe(
+    "refund.succeeded by reconcile",
+  );
+  // Only the refund with the lost job was sent now. The others were sent before.
+  expect(test.fake.refundCalls.map((call) => call.refundId).sort()).toEqual(
+    [lostJob.id, onItsWay.id, noAnswer.id].sort(),
+  );
+});
+
+it("hands a refund without an answer to a person after 23 hours, and leaves it there", async () => {
+  const { id } = await createTestRefund(test);
+  test.fake.failNextRefund("timeout_before");
+  await expect(executeRefund(test.core, id)).rejects.toThrow();
+  await makeRefundOlder(id, 23 * 60 + 1);
+  await reconcile(test.core);
+  await reconcile(test.core);
+  expect((await readRefund(id))?.status).toBe("needs_review");
+  expect(test.fake.refundCalls).toHaveLength(1);
+});
+
+it("goes on when one refund can't be checked, and logs it", async () => {
+  const lost = await createTestRefund(test);
+  const stuck = await createTestRefund(test);
+  for (const { id } of [lost, stuck]) await makeRefundOlder(id, 20);
+  const { createRefund } = test.fake;
+  vi.spyOn(test.core.providers.get("fake"), "createRefund").mockImplementation(
+    async (input) => {
+      if (input.refundId === stuck.id)
+        throw new ProviderUnclearError("timeout");
+      return createRefund(input);
+    },
+  );
+  await reconcile(test.core);
+  expect((await readRefund(lost.id))?.status).toBe("succeeded");
+  expect((await readRefund(stuck.id))?.status).toBe("processing");
+  expect(test.logs.map((line) => JSON.parse(line))).toContainEqual(
+    expect.objectContaining({ level: 40, refund_id: stuck.id }),
+  );
+});
+
+it("checks at most 50 refunds in one run", async () => {
+  const { id } = await createTestRefund(test);
+  await makeRefundOlder(id, 20);
+  const row = await readRefund(id);
+  if (!row) throw new Error("The refund is missing");
+  await test.core.db
+    .insert(refunds)
+    .values(
+      Array.from({ length: 59 }, (_, i) => ({ ...row, id: `ref_copy_${i}` })),
+    );
+  const createRefund = vi
+    .spyOn(test.core.providers.get("fake"), "createRefund")
+    .mockRejectedValue(new ProviderUnclearError("timeout"));
+  await reconcile(test.core);
+  expect(createRefund).toHaveBeenCalledTimes(50);
 });
 
 it("cleans up old idempotency keys and request counts, and nothing newer", async () => {

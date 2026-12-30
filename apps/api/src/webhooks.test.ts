@@ -1,6 +1,8 @@
 import {
   checkoutWebhook,
   createTestPayment,
+  createTestRefund,
+  refundWebhook,
   signWebhook,
 } from "@workspace/core/testing";
 import { webhookEvents } from "@workspace/db";
@@ -129,6 +131,26 @@ it("saves events that it doesn't use as ignored, without a job", async () => {
     });
   }
   expect(await queued()).toEqual([]);
+});
+
+it("saves a refund's event and its job", async () => {
+  const { id } = await createTestRefund(api);
+  expect((await deliver(refundWebhook(id))).status).toBe(200);
+  const [event] = await saved();
+  expect(event).toMatchObject({ status: "received" });
+  expect(await queued()).toEqual([
+    { data: { webhook_event_id: event?.id, refund_id: id }, retry_limit: 8 },
+  ]);
+});
+
+it("ignores a refund made in Stripe's own dashboard, and logs a warning", async () => {
+  const body = refundWebhook(null, "refund.created");
+  expect((await deliver(body)).status).toBe(200);
+  expect(await saved()).toMatchObject([{ status: "ignored" }]);
+  expect(await queued()).toEqual([]);
+  expect(api.logs.map((line) => JSON.parse(line))).toContainEqual(
+    expect.objectContaining({ level: 40, event_id: JSON.parse(body).id }),
+  );
 });
 
 it("accepts bodies up to 1 MB", async () => {

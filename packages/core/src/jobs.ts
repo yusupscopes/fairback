@@ -1,22 +1,30 @@
 import type { Tx } from "@workspace/db";
 import { sql } from "drizzle-orm";
-import { fromDrizzle, PgBoss, type QueueOptions } from "pg-boss";
+import {
+  fromDrizzle,
+  type JobWithMetadata,
+  PgBoss,
+  type QueueOptions,
+} from "pg-boss";
 import type { Logger } from "./logger";
 
 /** What each job needs to know. IDs only, because dead jobs are logged. */
 type JobData = {
   "payment.ensure-session": { payment_id: string };
-  "webhook.process": {
-    webhook_event_id: number;
-    payment_id: string;
-    session_id: string;
-  };
+  "webhook.process": { webhook_event_id: number } & (
+    | { payment_id: string; session_id: string }
+    | { refund_id: string }
+  );
+  "refund.execute": { refund_id: string };
   reconcile: Record<string, never>;
   cleanup: Record<string, never>;
 };
 export type JobName = keyof JobData;
 export type JobHandlers = {
-  [Name in JobName]: (data: JobData[Name]) => Promise<void>;
+  [Name in JobName]: (
+    data: JobData[Name],
+    run: { isLastTry: boolean },
+  ) => Promise<void>;
 };
 
 const queues: Record<JobName, QueueOptions> = {
@@ -25,6 +33,14 @@ const queues: Record<JobName, QueueOptions> = {
   "payment.ensure-session": {
     retryLimit: 5,
     retryDelay: 15,
+    retryBackoff: true,
+    expireInSeconds: 60,
+  },
+  // Never under 60 seconds between tries: that is how long Stripe gets to finish a refund before we
+  // look for it. With the doubling, the tries take 30 to 60 minutes.
+  "refund.execute": {
+    retryLimit: 5,
+    retryDelay: 60,
     retryBackoff: true,
     expireInSeconds: 60,
   },
@@ -110,22 +126,26 @@ export function createJobs(options: JobsOptions) {
         if (!handler) return;
         const logOf = (data: JobData[Name]) =>
           logger.child({ ...data, queue: name });
-        await boss.work<JobData[Name]>(name, poll, async ([job]) => {
+        // The metadata holds the number of tries.
+        const options = { ...poll, includeMetadata: true } as const;
+        const run = async ([job]: JobWithMetadata<JobData[Name]>[]) => {
           if (!job) return;
+          const isLastTry = job.retryCount >= job.retryLimit;
           try {
-            await handler(job.data);
+            await handler(job.data, { isLastTry });
           } catch (err) {
             logOf(job.data).warn({ err }, "Job try failed");
             throw err;
           }
-        });
+        };
+        await boss.work(name, options, run);
         await boss.work<JobData[Name]>(
           deadLetterOf(name),
           poll,
           async ([job]) => {
             if (!job) return;
             logOf(job.data).error("Job ran out of retries");
-            await onDead[name]?.(job.data);
+            await onDead[name]?.(job.data, { isLastTry: true });
           },
         );
       };
