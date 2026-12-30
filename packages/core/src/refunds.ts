@@ -32,9 +32,15 @@ const keyStillWorks = sql<boolean>`${refunds.callStartedAt} > now() - interval '
  */
 const lastCallIsOver = sql<boolean>`${refunds.updatedAt} < now() - interval '60 seconds'`;
 
-/** By default, what we know about one attempt can't change a newer one. */
 const isSameAttempt = ({ attempt }: { attempt: number }) =>
   eq(refunds.attempt, attempt);
+
+/**
+ * For a decision made without the provider's refund. It can't change a newer attempt, or a refund
+ * whose answer was saved since we read it.
+ */
+const isUnanswered = (refund: Refund) =>
+  and(isSameAttempt(refund), isNull(refunds.providerRefundId));
 
 /**
  * The only way to change a status. Returns nothing if someone else got there first. A failed refund
@@ -46,7 +52,7 @@ async function changeStatus(
   to: RefundStatus,
   actor: Actor,
   values: Partial<Refund> = {},
-  onlyIf: SQL | undefined = isSameAttempt(refund),
+  onlyIf: SQL | undefined = isUnanswered(refund),
 ): Promise<{ before: RefundStatus } | undefined> {
   const { id, paymentId, amount } = refund;
   // The lock keeps this status true until the end, so the amount is counted exactly once.
@@ -437,30 +443,29 @@ async function savePending(
   answer: ProviderRefund,
   actor: Actor,
 ) {
-  if (refund.status === "needs_review") {
-    await core.db.transaction((tx) =>
-      changeStatus(
-        tx,
-        refund,
-        "processing",
-        actor,
-        valuesOf(answer),
-        isLatest(answer),
-      ),
+  await core.db.transaction(async (tx) => {
+    // It may have gone into review while the provider was working on our call.
+    const leftReview = await changeStatus(
+      tx,
+      refund,
+      "processing",
+      actor,
+      valuesOf(answer),
+      isLatest(answer),
     );
-    return;
-  }
-  await core.db
-    .update(refunds)
-    .set({ providerRefundId: answer.id })
-    .where(
-      and(
-        eq(refunds.id, refund.id),
-        inArray(refunds.status, ["processing", "needs_review"]),
-        isNull(refunds.providerRefundId),
-        isLatest(answer),
-      ),
-    );
+    if (leftReview) return;
+    await tx
+      .update(refunds)
+      .set({ providerRefundId: answer.id })
+      .where(
+        and(
+          eq(refunds.id, refund.id),
+          eq(refunds.status, "processing"),
+          isNull(refunds.providerRefundId),
+          isLatest(answer),
+        ),
+      );
+  });
   const [failed] = await core.db
     .select({ id: refunds.id })
     .from(refunds)
