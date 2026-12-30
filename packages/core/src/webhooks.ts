@@ -1,4 +1,4 @@
-import { payments, webhookEvents } from "@workspace/db";
+import { payments, refunds, webhookEvents } from "@workspace/db";
 import { and, eq, sql } from "drizzle-orm";
 import type { Core } from "./context";
 import { FairbackError } from "./errors";
@@ -9,12 +9,14 @@ import {
   ProviderRejectedError,
   ProviderUnclearError,
 } from "./providers";
+import { syncRefundById } from "./refunds";
 
 /** The data of a `webhook.process` job. */
 export type WebhookJob = Parameters<JobHandlers["webhook.process"]>[0];
 
-class CheckoutNotSavedError extends Error {
-  override name = "CheckoutNotSavedError";
+/** The webhook was faster than what it is about. A later try works. */
+class TooEarlyError extends Error {
+  override name = "TooEarlyError";
 }
 
 /**
@@ -36,7 +38,18 @@ export async function receiveWebhook(
       "The webhook's signature is missing or wrong.",
     );
   }
-  const { id, type, payload, checkout } = webhook;
+  const { id, type, payload, checkout, refund } = webhook;
+  if (refund?.refundId === null) {
+    core.logger.warn(
+      { event_id: id, event_type: type },
+      "Ignored a refund that was made outside Fairback, such as in Stripe's dashboard",
+    );
+  }
+  const about = checkout
+    ? { payment_id: checkout.paymentId, session_id: checkout.sessionId }
+    : refund?.refundId
+      ? { refund_id: refund.refundId }
+      : undefined;
 
   await core.db.transaction(async (tx) => {
     const [event] = await tx
@@ -46,15 +59,14 @@ export async function receiveWebhook(
         dedupeKey: id,
         eventType: type,
         payload,
-        ...(checkout ? {} : { status: "ignored", processedAt: sql`now()` }),
+        ...(about ? {} : { status: "ignored", processedAt: sql`now()` }),
       })
       .onConflictDoNothing()
       .returning({ id: webhookEvents.id });
-    if (!event || !checkout) return;
+    if (!event || !about) return;
     await core.jobs.send(tx, "webhook.process", {
       webhook_event_id: event.id,
-      payment_id: checkout.paymentId,
-      session_id: checkout.sessionId,
+      ...about,
     });
   });
 }
@@ -70,7 +82,9 @@ export async function processWebhook(
     .set({ tries: sql`${webhookEvents.tries} + 1`, lastTryAt: sql`now()` })
     .where(thisEvent);
   try {
-    const status = await applyWebhook(core, job);
+    const status = await ("refund_id" in job
+      ? applyRefundWebhook(core, job)
+      : applyCheckoutWebhook(core, job));
     await core.db
       .update(webhookEvents)
       .set({ status, error: null, processedAt: sql`now()` })
@@ -84,11 +98,17 @@ export async function processWebhook(
   }
 }
 
+type Outcome = "processed" | "ignored";
+
 /** The webhook only says which payment to look at. What happened to it comes from the provider. */
-async function applyWebhook(
+async function applyCheckoutWebhook(
   core: Core,
-  { webhook_event_id, payment_id, session_id }: WebhookJob,
-): Promise<"processed" | "ignored"> {
+  {
+    webhook_event_id,
+    payment_id,
+    session_id,
+  }: Extract<WebhookJob, { payment_id: string }>,
+): Promise<Outcome> {
   const [found] = await core.db
     .select({ payment: payments })
     .from(webhookEvents)
@@ -101,7 +121,7 @@ async function applyWebhook(
 
   const { payment } = found;
   if (payment.status === "created") {
-    throw new CheckoutNotSavedError("The payment's checkout isn't saved yet");
+    throw new TooEarlyError("The payment's checkout isn't saved yet");
   }
   if (payment.providerSessionId !== session_id) {
     core.logger.warn(
@@ -114,11 +134,33 @@ async function applyWebhook(
   return "processed";
 }
 
+/** The same for a refund. */
+async function applyRefundWebhook(
+  core: Core,
+  { webhook_event_id, refund_id }: Extract<WebhookJob, { refund_id: string }>,
+): Promise<Outcome> {
+  const [found] = await core.db
+    .select({ id: refunds.id })
+    .from(webhookEvents)
+    .innerJoin(payments, eq(payments.provider, webhookEvents.provider))
+    .innerJoin(refunds, eq(refunds.paymentId, payments.id))
+    .where(
+      and(eq(webhookEvents.id, webhook_event_id), eq(refunds.id, refund_id)),
+    );
+  // Another database that uses the same Stripe account, such as the one on another computer.
+  if (!found) return "ignored";
+  if (!(await syncRefundById(core, refund_id, "webhook"))) {
+    throw new TooEarlyError("The provider doesn't show the refund yet");
+  }
+  return "processed";
+}
+
 /** The dashboard shows this text, so it only holds messages that we wrote ourselves. */
 const describe = (error: unknown) =>
   error instanceof ProviderUnclearError ||
   error instanceof ProviderRejectedError ||
-  error instanceof CheckoutNotSavedError
+  error instanceof FairbackError ||
+  error instanceof TooEarlyError
     ? error.message
     : "Unexpected error. The worker's log has the details.";
 

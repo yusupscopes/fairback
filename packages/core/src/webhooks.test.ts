@@ -1,12 +1,20 @@
-import { payments, timelineEvents, webhookEvents } from "@workspace/db";
+import {
+  payments,
+  refunds,
+  timelineEvents,
+  webhookEvents,
+} from "@workspace/db";
 import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { ensureSession, type Payment } from "./payments";
 import { ProviderUnclearError } from "./providers";
+import { executeRefund, giveUpRefund } from "./refunds";
 import {
   checkoutWebhook,
   createTestCore,
   createTestPayment,
+  createTestRefund,
+  refundWebhook,
   signWebhook,
   type TestCore,
 } from "./testing";
@@ -27,8 +35,9 @@ beforeEach(() => {
 });
 
 /** Receives a webhook and returns the data of its job. */
-async function receive(payment: Payment, type?: string): Promise<WebhookJob> {
-  const body = checkoutWebhook(payment, type);
+const receive = (payment: Payment, type?: string) =>
+  receiveBody(checkoutWebhook(payment, type));
+async function receiveBody(body: string): Promise<WebhookJob> {
   await receiveWebhook(
     test.core,
     "stripe",
@@ -219,4 +228,110 @@ it("marks an event as failed after its last try, but never one that is done", as
   await processWebhook(test.core, done);
   await markWebhookFailed(test.core, done);
   expect((await readEvent(done.webhook_event_id))?.status).toBe("processed");
+});
+
+const deliverRefund = async (id: string, type?: string) =>
+  processWebhook(test.core, await receiveBody(refundWebhook(id, type)));
+const readRefund = async (id: string) => {
+  const [row] = await test.core.db
+    .select({ refund: refunds, reserved: payments.amountRefundReserved })
+    .from(refunds)
+    .innerJoin(payments, eq(payments.id, refunds.paymentId))
+    .where(eq(refunds.id, id));
+  return { ...row?.refund, reserved: row?.reserved };
+};
+/** A refund that Stripe accepted but hasn't finished. */
+async function refundOnItsWay() {
+  const { id } = await createTestRefund(test);
+  test.fake.startNextRefundAs("pending");
+  await executeRefund(test.core, id);
+  return id;
+}
+
+it.each([
+  ["succeeded", "refund.updated", null, 1000],
+  ["failed", "refund.failed", "declined", 0],
+] as const)("a webhook moves a refund to %s", async (status, type, failureCode, reserved) => {
+  const id = await refundOnItsWay();
+  expect(await readRefund(id)).toMatchObject({ status: "processing" });
+  test.fake.settleRefund(id, status);
+  const job = await receiveBody(refundWebhook(id, type));
+  await processWebhook(test.core, job);
+  expect(await readRefund(id)).toMatchObject({ status, failureCode, reserved });
+  expect((await readEvent(job.webhook_event_id))?.status).toBe("processed");
+});
+
+it("believes the provider about a refund, not the webhook", async () => {
+  const id = await refundOnItsWay();
+  await deliverRefund(id, "refund.failed");
+  expect(await readRefund(id)).toMatchObject({
+    status: "processing",
+    reserved: 1000,
+  });
+});
+
+it("gives the amount back when the bank returns a finished refund, once", async () => {
+  const id = await refundOnItsWay();
+  test.fake.settleRefund(id, "succeeded");
+  await deliverRefund(id);
+  test.fake.settleRefund(id, "failed");
+  await deliverRefund(id, "refund.failed");
+  await deliverRefund(id, "refund.updated");
+  expect(await readRefund(id)).toMatchObject({
+    status: "failed",
+    failureCode: "declined",
+    reserved: 0,
+  });
+});
+
+it("a webhook solves a refund that waits for a person", async () => {
+  const { id } = await createTestRefund(test);
+  test.fake.failNextRefund("timeout_after");
+  await expect(executeRefund(test.core, id)).rejects.toThrow();
+  await giveUpRefund(test.core, id);
+  await deliverRefund(id, "refund.created");
+  expect((await readRefund(id)).status).toBe("succeeded");
+});
+
+it("shows why a refund that Stripe paid after all can't be saved yet", async () => {
+  const { id, paymentId } = await createTestRefund(test, { amount: 4500 });
+  test.fake.failNextRefund("timeout_after");
+  await expect(executeRefund(test.core, id)).rejects.toThrow();
+  await test.core.db
+    .update(refunds)
+    .set({ status: "failed" })
+    .where(eq(refunds.id, id));
+  // Another refund has used the amount.
+  const job = await receiveBody(refundWebhook(id));
+  await expect(processWebhook(test.core, job)).rejects.toThrow();
+  expect(await readEvent(job.webhook_event_id)).toMatchObject({
+    status: "received",
+    error: expect.stringContaining("another refund"),
+  });
+
+  await test.core.db
+    .update(payments)
+    .set({ amountRefundReserved: 0 })
+    .where(eq(payments.id, paymentId));
+  await processWebhook(test.core, job);
+  expect(await readRefund(id)).toMatchObject({
+    status: "succeeded",
+    reserved: 4500,
+  });
+});
+
+it("tries again later when the provider doesn't show the refund yet", async () => {
+  const { id } = await createTestRefund(test);
+  const job = await receiveBody(refundWebhook(id, "refund.created"));
+  await expect(processWebhook(test.core, job)).rejects.toThrow();
+  expect(await readEvent(job.webhook_event_id)).toMatchObject({
+    status: "received",
+    error: expect.stringContaining("refund"),
+  });
+});
+
+it("ignores a refund that this database doesn't have", async () => {
+  const job = await receiveBody(refundWebhook("ref_unknown"));
+  await processWebhook(test.core, job);
+  expect((await readEvent(job.webhook_event_id))?.status).toBe("ignored");
 });

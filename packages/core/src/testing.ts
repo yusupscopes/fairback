@@ -90,6 +90,24 @@ export async function createTestRefund(
   return refund;
 }
 
+/** The body of a Stripe webhook about a refund. Without an ID, it was made in Stripe's dashboard. */
+export const refundWebhook = (
+  refundId: string | null,
+  type = "refund.updated",
+) =>
+  JSON.stringify({
+    id: `evt_${randomUUID()}`,
+    object: "event",
+    type,
+    data: {
+      object: {
+        id: `re_${randomUUID()}`,
+        object: "refund",
+        metadata: refundId === null ? {} : { refund_id: refundId },
+      },
+    },
+  });
+
 /** The body of a Stripe webhook about a checkout. */
 export const checkoutWebhook = (
   payment: { id: string; providerSessionId: string | null },

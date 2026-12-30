@@ -11,11 +11,10 @@ import type { Logger } from "./logger";
 /** What each job needs to know. IDs only, because dead jobs are logged. */
 type JobData = {
   "payment.ensure-session": { payment_id: string };
-  "webhook.process": {
-    webhook_event_id: number;
-    payment_id: string;
-    session_id: string;
-  };
+  "webhook.process": { webhook_event_id: number } & (
+    | { payment_id: string; session_id: string }
+    | { refund_id: string }
+  );
   "refund.execute": { refund_id: string };
   reconcile: Record<string, never>;
   cleanup: Record<string, never>;
