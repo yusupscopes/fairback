@@ -80,6 +80,9 @@ it("T3: a killed process leaves a payment that the job finishes with the same va
   ]);
 
   // Running the job again changes nothing and doesn't call the provider.
-  await createHandlers(test.core)["payment.ensure-session"]({ payment_id: id });
+  await createHandlers(test.core)["payment.ensure-session"](
+    { payment_id: id },
+    { isLastTry: false },
+  );
   expect(test.fake.calls).toHaveLength(1);
 }, 40_000);

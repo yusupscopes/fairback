@@ -1,6 +1,11 @@
 import type { Tx } from "@workspace/db";
 import { sql } from "drizzle-orm";
-import { fromDrizzle, PgBoss, type QueueOptions } from "pg-boss";
+import {
+  fromDrizzle,
+  type JobWithMetadata,
+  PgBoss,
+  type QueueOptions,
+} from "pg-boss";
 import type { Logger } from "./logger";
 
 /** What each job needs to know. IDs only, because dead jobs are logged. */
@@ -16,7 +21,10 @@ type JobData = {
 };
 export type JobName = keyof JobData;
 export type JobHandlers = {
-  [Name in JobName]: (data: JobData[Name]) => Promise<void>;
+  [Name in JobName]: (
+    data: JobData[Name],
+    run: { isLastTry: boolean },
+  ) => Promise<void>;
 };
 
 const queues: Record<JobName, QueueOptions> = {
@@ -110,22 +118,26 @@ export function createJobs(options: JobsOptions) {
         if (!handler) return;
         const logOf = (data: JobData[Name]) =>
           logger.child({ ...data, queue: name });
-        await boss.work<JobData[Name]>(name, poll, async ([job]) => {
+        // The metadata holds the number of tries.
+        const options = { ...poll, includeMetadata: true } as const;
+        const run = async ([job]: JobWithMetadata<JobData[Name]>[]) => {
           if (!job) return;
+          const isLastTry = job.retryCount >= job.retryLimit;
           try {
-            await handler(job.data);
+            await handler(job.data, { isLastTry });
           } catch (err) {
             logOf(job.data).warn({ err }, "Job try failed");
             throw err;
           }
-        });
+        };
+        await boss.work(name, options, run);
         await boss.work<JobData[Name]>(
           deadLetterOf(name),
           poll,
           async ([job]) => {
             if (!job) return;
             logOf(job.data).error("Job ran out of retries");
-            await onDead[name]?.(job.data);
+            await onDead[name]?.(job.data, { isLastTry: true });
           },
         );
       };
