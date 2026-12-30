@@ -6,15 +6,11 @@ import {
   timelineEvents,
 } from "@workspace/db";
 import { and, desc, eq, inArray, type SQL, sql } from "drizzle-orm";
-import type { Core } from "./context";
+import { type Core, reportBadKey } from "./context";
 import { FairbackError } from "./errors";
 import { createOnce, type Idempotency } from "./idempotency";
 import { newId } from "./ids";
-import {
-  ProviderRejectedError,
-  ProviderSetupError,
-  ProviderUnclearError,
-} from "./providers";
+import { ProviderRejectedError, ProviderUnclearError } from "./providers";
 import { type PaymentStatus, paymentStatusesBefore } from "./status";
 
 type PaymentRow = typeof payments.$inferSelect;
@@ -172,12 +168,7 @@ export async function ensureSession(
       }),
     );
   } catch (err) {
-    if (err instanceof ProviderSetupError) {
-      core.logger.error(
-        { payment_id: id, err },
-        "The provider doesn't accept our API key. Check the key and its permissions.",
-      );
-    }
+    reportBadKey(core, { payment_id: id }, err);
     if (!(err instanceof ProviderRejectedError)) throw err;
     core.logger.warn({ payment_id: id, err }, "The provider refused a payment");
     await core.db.transaction((tx) =>
