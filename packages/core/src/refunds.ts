@@ -32,9 +32,15 @@ const keyStillWorks = sql<boolean>`${refunds.callStartedAt} > now() - interval '
  */
 const lastCallIsOver = sql<boolean>`${refunds.updatedAt} < now() - interval '60 seconds'`;
 
-/** By default, what we know about one attempt can't change a newer one. */
 const isSameAttempt = ({ attempt }: { attempt: number }) =>
   eq(refunds.attempt, attempt);
+
+/**
+ * For a decision made without the provider's refund. It can't change a newer attempt, or a refund
+ * whose answer was saved since we read it.
+ */
+const isUnanswered = (refund: Refund) =>
+  and(isSameAttempt(refund), isNull(refunds.providerRefundId));
 
 /**
  * The only way to change a status. Returns nothing if someone else got there first. A failed refund
@@ -46,7 +52,7 @@ async function changeStatus(
   to: RefundStatus,
   actor: Actor,
   values: Partial<Refund> = {},
-  onlyIf: SQL | undefined = isSameAttempt(refund),
+  onlyIf: SQL | undefined = isUnanswered(refund),
 ): Promise<{ before: RefundStatus } | undefined> {
   const { id, paymentId, amount } = refund;
   // The lock keeps this status true until the end, so the amount is counted exactly once.

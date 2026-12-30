@@ -661,6 +661,67 @@ it("saves and logs a paid refund that a person marks as failed at the same momen
   expect(loggedErrors()).toMatchObject([{ refund_id: id }]);
 });
 
+it.each([
+  ["succeeded", "succeeded"],
+  ["pending", "processing"],
+] as const)("Mark as failed changes nothing when a webhook saves a %s refund first", async (atProvider, status) => {
+  const { id, paymentId } = await refundInReview("timeout_after");
+  test.fake.settleRefund(id, atProvider);
+  vi.spyOn(
+    test.core.providers.get("fake"),
+    "findRefund",
+  ).mockImplementationOnce(async () => {
+    // The provider doesn't show it to us yet, but does to the webhook a moment later.
+    await webhookFor(id);
+    return undefined;
+  });
+  expect(await markRefundFailed(test.core, id, "user_1")).toMatchObject({
+    status,
+    failureCode: null,
+    providerRefundId: expect.stringMatching(/^re_/),
+  });
+  // Otherwise the same money could be refunded again.
+  expect(await reserved(paymentId)).toBe(1000);
+  expect((await timeline(id)).at(-1)).toBe(`refund.${status} by webhook`);
+});
+
+it("a refusal changes nothing when a webhook already saved the refund as paid", async () => {
+  const { id, paymentId } = await createTestRefund(test);
+  const { createRefund } = test.fake;
+  vi.spyOn(
+    test.core.providers.get("fake"),
+    "createRefund",
+  ).mockImplementationOnce(async (input) => {
+    await createRefund(input);
+    await webhookFor(id);
+    throw new ProviderRejectedError("charge_already_refunded");
+  });
+  await executeRefund(test.core, id);
+  expect(await read(id)).toMatchObject({
+    status: "succeeded",
+    failureCode: null,
+  });
+  expect(await reserved(paymentId)).toBe(1000);
+});
+
+it("doesn't give up on a refund when its answer is saved at the same moment", async () => {
+  const { id } = await sendWithoutAnswer("timeout_after");
+  test.fake.settleRefund(id, "pending");
+  const { db } = test.core;
+  const transaction = db.transaction.bind(db);
+  vi.spyOn(db, "transaction").mockImplementationOnce(async (work, config) => {
+    // It has read the refund without an answer, and is about to save its decision.
+    await webhookFor(id);
+    return transaction(work, config);
+  });
+  await giveUpRefund(test.core, id);
+  expect(await read(id)).toMatchObject({
+    status: "processing",
+    providerRefundId: expect.stringMatching(/^re_/),
+  });
+  expect(loggedErrors()).toEqual([]);
+});
+
 it("never reserves more than the payment when the freed amount was used for another refund", async () => {
   const payment = await createPaidPayment(test);
   const { id } = await createTestRefund(test, {
