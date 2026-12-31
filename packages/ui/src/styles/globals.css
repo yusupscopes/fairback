@@ -182,3 +182,15 @@
     outline-offset: 2px;
   }
 }
+
+/* Large enough for a finger, also inside dialogs. */
+@media (width < 48rem) {
+  /* A button that opens a dialog has the name of that part instead of "button". */
+  :is(button, a)[data-slot],
+  [data-slot="input"],
+  [data-slot="dropdown-menu-item"],
+  [data-slot="dropdown-menu-radio-item"] {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
