@@ -5,7 +5,7 @@ import {
   type Tx,
   timelineEvents,
 } from "@workspace/db";
-import { and, desc, eq, inArray, type SQL, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, type SQL, sql } from "drizzle-orm";
 import { type Core, reportBadKey } from "./context";
 import { FairbackError } from "./errors";
 import { createOnce, type Idempotency } from "./idempotency";
@@ -223,12 +223,14 @@ export async function syncPayment(
   }
 }
 
-/** Reads payments with the sum of their succeeded refunds, newest first. */
-async function readPayments(
+/** Reads payments with the sum of their succeeded refunds. */
+export async function readPayments(
   { db }: Pick<Core, "db">,
   where: SQL | undefined,
   limit: number,
+  order: "newest first" | "oldest first" = "newest first",
 ): Promise<Payment[]> {
+  const sorted = order === "newest first" ? desc : asc;
   const refunded = db
     .select({
       amount: sql<number>`coalesce(sum(${refunds.amount}), 0)`
@@ -245,7 +247,7 @@ async function readPayments(
     .from(payments)
     .innerJoinLateral(refunded, sql`true`)
     .where(where)
-    .orderBy(desc(payments.createdAt), desc(payments.id))
+    .orderBy(sorted(payments.createdAt), sorted(payments.id))
     .limit(limit);
   return rows.map(({ payment, amountRefunded }) => ({
     ...payment,
