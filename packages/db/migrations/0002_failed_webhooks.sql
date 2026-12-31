@@ -1,0 +1,1 @@
+CREATE INDEX "webhook_events_failed_idx" ON "webhook_events" USING btree ("id") WHERE "webhook_events"."status" = 'failed';

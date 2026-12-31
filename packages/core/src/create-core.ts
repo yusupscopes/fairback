@@ -11,7 +11,7 @@ import {
 
 /** Connects one app to the database, the job queue and the providers. */
 export async function createCore(
-  app: "api" | "worker",
+  app: "api" | "worker" | "web",
   env: BaseEnv & { STRIPE_WEBHOOK_SECRET?: string },
 ): Promise<Core> {
   const logger = createLogger(app);

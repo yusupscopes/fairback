@@ -11,6 +11,7 @@ const statusOf = {
   payment_not_refundable: 409,
   refund_exceeds_payment: 409,
   refund_request_open: 409,
+  refund_in_progress: 409,
   idempotency_key_reused: 422,
   provider_rejected: 422,
   rate_limited: 429,

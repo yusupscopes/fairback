@@ -15,6 +15,7 @@ import { payments, timelineEvents, webhookEvents } from "@workspace/db";
 import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { createDeadHandlers, createHandlers } from "./handlers";
+import { noEmails } from "./testing";
 
 let test: TestCore;
 let worker: Jobs;
@@ -27,7 +28,10 @@ beforeAll(async () => {
     pollSeconds: 0.5,
   });
   await worker.start();
-  await worker.work(createHandlers(test.core), createDeadHandlers(test.core));
+  await worker.work(
+    createHandlers(test.core, noEmails),
+    createDeadHandlers(test.core),
+  );
 });
 afterAll(async () => {
   await worker.stop();

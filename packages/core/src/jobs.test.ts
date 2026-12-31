@@ -82,6 +82,51 @@ describe("jobs", () => {
     await worker.stop();
   }, 25_000);
 
+  it("soon forgets the link in a password email, whether it was sent or not", async () => {
+    const { db, jobs, logger } = test.core;
+    await db.transaction(async (tx) => {
+      for (const user_id of ["user_sent", "user_failed"]) {
+        await jobs.send(tx, "email.send", { user_id, link: "a-secret-link" });
+      }
+      await jobs.send(tx, "payment.ensure-session", { payment_id: "pay_kept" });
+    });
+    // Skips the waiting time between tries.
+    await db.execute(
+      sql`UPDATE pgboss.job SET retry_limit = 0 WHERE name = 'email.send'`,
+    );
+    const worker = createJobs({
+      databaseUrl: test.url,
+      logger,
+      worker: true,
+      pollSeconds: 0.5,
+      sweepSeconds: 1,
+    });
+    await worker.start();
+    const tried: string[] = [];
+    await worker.work({
+      "email.send": async ({ user_id }) => {
+        tried.push(user_id);
+        if (user_id === "user_failed") throw new Error("Resend is down");
+      },
+      "payment.ensure-session": async () => {},
+    });
+    const finished = async () => {
+      // As if every finished job was done two minutes ago.
+      await db.execute(sql`
+        UPDATE pgboss.job SET completed_on = now() - interval '2 minutes'
+         WHERE completed_on IS NOT NULL`);
+      const { rows } = await db.execute(sql`
+        SELECT name, state FROM pgboss.job
+         WHERE data->>'link' IS NOT NULL OR data->>'payment_id' = 'pay_kept'`);
+      return rows;
+    };
+    await expect
+      .poll(finished, { timeout: 15_000, interval: 500 })
+      .toEqual([{ name: "payment.ensure-session", state: "completed" }]);
+    expect(tried.sort()).toEqual(["user_failed", "user_sent"]);
+    await worker.stop();
+  }, 25_000);
+
   it("logs an error with the payment ID when a job runs out of retries", async () => {
     const { db, jobs, logger } = test.core;
     await db.transaction((tx) =>

@@ -7,7 +7,7 @@ import {
   ProviderRejectedError,
   ProviderSetupError,
   ProviderUnclearError,
-  type ProviderWebhook,
+  type WebhookSubject,
 } from "./types";
 
 /**
@@ -70,7 +70,7 @@ function readRefund(refund: Stripe.Refund): ProviderRefund {
 }
 
 /** Finds the checkout an event is about. Other apps on the same Stripe account send events too. */
-function readCheckout(event: Stripe.Event): ProviderWebhook["checkout"] {
+function readCheckout(event: Stripe.Event): WebhookSubject["checkout"] {
   switch (event.type) {
     case "checkout.session.completed":
     case "checkout.session.async_payment_succeeded":
@@ -85,7 +85,7 @@ function readCheckout(event: Stripe.Event): ProviderWebhook["checkout"] {
 }
 
 /** Finds the refund an event is about, also one made in Stripe's own dashboard. */
-function readRefundEvent(event: Stripe.Event): ProviderWebhook["refund"] {
+function readRefundEvent(event: Stripe.Event): WebhookSubject["refund"] {
   switch (event.type) {
     case "refund.created":
     case "refund.updated":
@@ -93,6 +93,11 @@ function readRefundEvent(event: Stripe.Event): ProviderWebhook["refund"] {
       return { refundId: event.data.object.metadata?.refund_id ?? null };
   }
 }
+
+const readSubject = (event: Stripe.Event): WebhookSubject => ({
+  checkout: readCheckout(event),
+  refund: readRefundEvent(event),
+});
 
 export function createStripeProvider(
   secretKey: string,
@@ -222,8 +227,7 @@ export function createStripeProvider(
           id: event.id,
           type: event.type,
           payload: event,
-          checkout: readCheckout(event),
-          refund: readRefundEvent(event),
+          ...readSubject(event),
         };
       } catch (error) {
         // The error holds the whole body, so it goes no further.
@@ -232,5 +236,7 @@ export function createStripeProvider(
         throw error;
       }
     },
+
+    readWebhook: (payload) => readSubject(payload as Stripe.Event),
   };
 }

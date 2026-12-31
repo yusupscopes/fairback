@@ -505,7 +505,9 @@ it("refuses Retry and Mark as failed in the first minute, because a call may sti
   const { id } = await sendWithoutAnswer("timeout_before");
   await giveUpRefund(test.core, id);
   for (const choose of [retryRefund, markRefundFailed]) {
-    await expect(choose(test.core, id, "user_1")).rejects.toThrow("minute");
+    await expect(choose(test.core, id, "user_1")).rejects.toMatchObject({
+      code: "refund_in_progress",
+    });
   }
   expect((await read(id)).status).toBe("needs_review");
   expect((await checkRefund(test.core, id, "user_1")).status).toBe(

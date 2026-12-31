@@ -1,4 +1,5 @@
 import type { payments } from "@workspace/db";
+import { KnownError } from "../errors";
 import type { PaymentStatus } from "../status";
 
 type Payment = typeof payments.$inferSelect;
@@ -48,15 +49,19 @@ export type ProviderRefund = {
   failureCode: string | null;
 };
 
-/** A webhook with a correct signature. */
-export type ProviderWebhook = {
-  id: string;
-  type: string;
-  payload: unknown;
+/** What a webhook is about. */
+export type WebhookSubject = {
   /** Our payment ID and the checkout it is about. Nothing for events that Fairback doesn't use. */
   checkout?: { paymentId: string; sessionId: string };
   /** Our refund ID. Null for a refund that Fairback didn't make. */
   refund?: { refundId: string | null };
+};
+
+/** A webhook with a correct signature. */
+export type ProviderWebhook = WebhookSubject & {
+  id: string;
+  type: string;
+  payload: unknown;
 };
 
 /** Failures are always a `ProviderRejectedError` or a `ProviderUnclearError`. */
@@ -79,6 +84,8 @@ export type PaymentProvider = {
     rawBody: Uint8Array,
     signature: string,
   ): ProviderWebhook | undefined;
+  /** Reads the payload of a webhook that was verified and saved before. */
+  readWebhook(payload: unknown): WebhookSubject;
 };
 
 /** Of one refund's attempts, the newest that didn't fail. If all failed, the newest. */
@@ -92,7 +99,8 @@ export function chooseRefund(
 }
 
 /** The provider said no. Calling again gives the same answer. */
-export class ProviderRejectedError extends Error {
+export class ProviderRejectedError extends KnownError {
+  static override readonly kind = "ProviderRejectedError";
   override name = "ProviderRejectedError";
 
   constructor(readonly code: string) {
@@ -101,7 +109,8 @@ export class ProviderRejectedError extends Error {
 }
 
 /** A timeout, a server error, or "try again later". The provider may have done the work. */
-export class ProviderUnclearError extends Error {
+export class ProviderUnclearError extends KnownError {
+  static override readonly kind: string = "ProviderUnclearError";
   override name = "ProviderUnclearError";
 
   constructor(readonly code: string) {
@@ -114,5 +123,6 @@ export class ProviderUnclearError extends Error {
  * so it is tried again, but someone has to fix the key.
  */
 export class ProviderSetupError extends ProviderUnclearError {
+  static override readonly kind: string = "ProviderSetupError";
   override name = "ProviderSetupError";
 }

@@ -8,7 +8,7 @@ import {
 } from "pg-boss";
 import type { Logger } from "./logger";
 
-/** What each job needs to know. IDs only, because dead jobs are logged. */
+/** What each job needs to know. Only fields that end in `_id` are logged. */
 type JobData = {
   "payment.ensure-session": { payment_id: string };
   "webhook.process": { webhook_event_id: number } & (
@@ -16,6 +16,8 @@ type JobData = {
     | { refund_id: string }
   );
   "refund.execute": { refund_id: string };
+  /** The link sets a password, so it must stay out of the logs. */
+  "email.send": { user_id: string; link: string };
   reconcile: Record<string, never>;
   cleanup: Record<string, never>;
 };
@@ -44,6 +46,15 @@ const queues: Record<JobName, QueueOptions> = {
     retryBackoff: true,
     expireInSeconds: 60,
   },
+  // The tries take 16 minutes at most, and the link in the email works for an hour. Finished jobs
+  // are deleted right away, because whoever reads the link can set the password.
+  "email.send": {
+    deleteAfterSeconds: 60,
+    retryLimit: 5,
+    retryDelay: 15,
+    retryBackoff: true,
+    expireInSeconds: 60,
+  },
   // The next run covers a failed one. At worst, 100 calls of 10 seconds, 5 at once, take 200 seconds.
   reconcile: { retryLimit: 0, expireInSeconds: 240 },
   cleanup: { retryLimit: 0, expireInSeconds: 240 },
@@ -61,7 +72,12 @@ const schedules: Partial<Record<JobName, string>> = {
   cleanup: "0 3 * * *",
 };
 const jobNames = Object.keys(queues) as JobName[];
+const idsIn = (data: object) =>
+  Object.fromEntries(
+    Object.entries(data).filter(([field]) => field.endsWith("_id")),
+  );
 const deadLetterOf = (name: JobName) => `${name}.dead`;
+const WEEK = 7 * 24 * 60 * 60;
 
 export type JobsOptions = {
   databaseUrl: string;
@@ -69,11 +85,19 @@ export type JobsOptions = {
   /** Only the worker does pg-boss's own upkeep. */
   worker?: boolean;
   pollSeconds?: number;
+  /** How often the worker deletes finished jobs that are old enough. */
+  sweepSeconds?: number;
 };
 
 /** The job queue. This is the only file that knows about pg-boss. */
 export function createJobs(options: JobsOptions) {
-  const { databaseUrl, logger, worker = false, pollSeconds = 2 } = options;
+  const {
+    databaseUrl,
+    logger,
+    worker = false,
+    pollSeconds = 2,
+    sweepSeconds = 5 * 60,
+  } = options;
   // pg-boss keeps its own few connections. If it shared the app's pool, many requests waiting for
   // one idempotency key could use every connection, and block the request that holds the key.
   const boss = new PgBoss({
@@ -81,6 +105,9 @@ export function createJobs(options: JobsOptions) {
     max: worker ? 4 : 2,
     supervise: worker,
     schedule: worker,
+    // pg-boss looks once a minute if a sweep is due. By default, that is once a day.
+    superviseIntervalSeconds: Math.min(60, sweepSeconds),
+    maintenanceIntervalSeconds: sweepSeconds,
   });
   boss.on("error", (err) => logger.error({ err }, "Job queue error"));
 
@@ -90,10 +117,13 @@ export function createJobs(options: JobsOptions) {
       await boss.start();
       for (const name of jobNames) {
         const deadLetter = deadLetterOf(name);
-        await boss.createQueue(deadLetter);
-        await boss.createQueue(name, { ...queues[name], deadLetter });
+        const { deleteAfterSeconds = WEEK } = queues[name];
+        const settings = { ...queues[name], deleteAfterSeconds, deadLetter };
+        await boss.createQueue(deadLetter, { deleteAfterSeconds });
+        await boss.createQueue(name, settings);
         // An existing queue keeps its old settings otherwise.
-        await boss.updateQueue(name, { ...queues[name], deadLetter });
+        await boss.updateQueue(deadLetter, { deleteAfterSeconds });
+        await boss.updateQueue(name, settings);
       }
     },
 
@@ -125,7 +155,7 @@ export function createJobs(options: JobsOptions) {
         const handler = handlers[name];
         if (!handler) return;
         const logOf = (data: JobData[Name]) =>
-          logger.child({ ...data, queue: name });
+          logger.child({ ...idsIn(data), queue: name });
         // The metadata holds the number of tries.
         const options = { ...poll, includeMetadata: true } as const;
         const run = async ([job]: JobWithMetadata<JobData[Name]>[]) => {

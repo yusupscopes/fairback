@@ -8,6 +8,20 @@
       "when": 1798432790397,
       "tag": "0000_init",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1798698665972,
+      "tag": "0001_accounts",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1798701635506,
+      "tag": "0002_failed_webhooks",
+      "breakpoints": true
     }
   ]
 }

@@ -1,12 +1,10 @@
 import { z } from "@hono/zod-openapi";
 import { orders, payments, refunds } from "@workspace/db";
+import { canBeSaved } from "@workspace/db/validation";
 import { createSchemaFactory } from "drizzle-zod";
 
 const { createInsertSchema } = createSchemaFactory({ zodInstance: z });
 
-/** Postgres can't save a zero byte or half of an emoji. */
-const canBeSaved = (text: string) =>
-  !text.includes("\u0000") && text.isWellFormed();
 const text = (max: number) =>
   z
     .string()

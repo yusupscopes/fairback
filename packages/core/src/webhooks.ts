@@ -8,6 +8,7 @@ import {
   type ProviderName,
   ProviderRejectedError,
   ProviderUnclearError,
+  type WebhookSubject,
 } from "./providers";
 import { syncRefundById } from "./refunds";
 
@@ -38,18 +39,14 @@ export async function receiveWebhook(
       "The webhook's signature is missing or wrong.",
     );
   }
-  const { id, type, payload, checkout, refund } = webhook;
+  const { id, type, payload, refund } = webhook;
   if (refund?.refundId === null) {
     core.logger.warn(
       { event_id: id, event_type: type },
       "Ignored a refund that was made outside Fairback, such as in Stripe's dashboard",
     );
   }
-  const about = checkout
-    ? { payment_id: checkout.paymentId, session_id: checkout.sessionId }
-    : refund?.refundId
-      ? { refund_id: refund.refundId }
-      : undefined;
+  const about = jobAbout(webhook);
 
   await core.db.transaction(async (tx) => {
     const [event] = await tx
@@ -66,6 +63,42 @@ export async function receiveWebhook(
     if (!event || !about) return;
     await core.jobs.send(tx, "webhook.process", {
       webhook_event_id: event.id,
+      ...about,
+    });
+  });
+}
+
+/** The IDs a job needs. Nothing for an event that Fairback doesn't use. */
+const jobAbout = ({ checkout, refund }: WebhookSubject) =>
+  checkout
+    ? { payment_id: checkout.paymentId, session_id: checkout.sessionId }
+    : refund?.refundId
+      ? { refund_id: refund.refundId }
+      : undefined;
+
+/**
+ * "Process again" for a failed webhook. Safe to repeat, because handling one only asks the provider
+ * what is true now. Does nothing for a webhook that hasn't failed.
+ */
+export async function processWebhookAgain(
+  core: Core,
+  id: number,
+): Promise<void> {
+  await core.db.transaction(async (tx) => {
+    const [event] = await tx
+      .update(webhookEvents)
+      .set({ status: "received", error: null, tries: 0 })
+      .where(and(eq(webhookEvents.id, id), eq(webhookEvents.status, "failed")))
+      .returning();
+    if (!event) return;
+    const about = jobAbout(
+      core.providers
+        .get(event.provider as ProviderName)
+        .readWebhook(event.payload),
+    );
+    if (!about) throw new Error("A failed webhook is always about something");
+    await core.jobs.send(tx, "webhook.process", {
+      webhook_event_id: id,
       ...about,
     });
   });
