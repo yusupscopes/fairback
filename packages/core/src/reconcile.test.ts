@@ -1,10 +1,13 @@
 import {
   apiKeys,
+  authRateLimits,
   idempotencyKeys,
   payments,
   rateLimits,
   refunds,
+  sessions,
   timelineEvents,
+  users,
 } from "@workspace/db";
 import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
@@ -288,9 +291,34 @@ it("cleans up old idempotency keys and request counts, and nothing newer", async
     })),
   );
 
+  await db.insert(authRateLimits).values(
+    [1, 2 * 24 * 60].map((minutes) => ({
+      id: `${minutes}`,
+      key: `203.0.113.${minutes}/sign-in/email`,
+      count: 1,
+      lastRequest: Date.now() - minutes * 60_000,
+    })),
+  );
+
+  await db
+    .insert(users)
+    .values({ id: "ana", name: "Ana", email: "ana@example.com" });
+  await db.insert(sessions).values(
+    [-1, 1].map((minutes) => ({
+      id: minutes < 0 ? "over" : "open",
+      token: `token ${minutes}`,
+      userId: "ana",
+      expiresAt: new Date(Date.now() + minutes * 60_000),
+    })),
+  );
+
   await cleanup(test.core);
   const keys = await db.select().from(idempotencyKeys);
   expect(keys.map((row) => row.key)).toEqual(["29 days"]);
   const counts = await db.select().from(rateLimits);
   expect(counts.map((row) => row.count)).toEqual([0]);
+  const attempts = await db.select().from(authRateLimits);
+  expect(attempts.map((row) => row.id)).toEqual(["1"]);
+  const signedIn = await db.select().from(sessions);
+  expect(signedIn.map((row) => row.id)).toEqual(["open"]);
 });
