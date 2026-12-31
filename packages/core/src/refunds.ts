@@ -4,6 +4,7 @@ import { type Core, reportBadKey } from "./context";
 import { FairbackError } from "./errors";
 import { createOnce, type Idempotency } from "./idempotency";
 import { newId } from "./ids";
+import { formatDollars } from "./money";
 import {
   type ProviderRefund,
   ProviderRejectedError,
@@ -115,10 +116,13 @@ async function reserveAgain(tx: Tx, { paymentId, amount }: Refund) {
   }
 }
 
+/** An API key, or a person in the dashboard. */
+export type RefundCreator = { apiKeyId: string } | { userId: string };
+
 /** Reserves the amount and saves the refund with its job. The job sends it to the provider. */
 export async function createRefund(
   core: Core,
-  input: { apiKeyId: string; idempotency: Idempotency; refund: NewRefund },
+  input: RefundCreator & { idempotency: Idempotency; refund: NewRefund },
 ): Promise<{ refund: Refund; replayed: boolean }> {
   const { paymentId, reason } = input.refund;
   const newRefundId = newId("ref");
@@ -136,14 +140,15 @@ export async function createRefund(
         amount,
         currency,
         reason,
-        createdBy: input.apiKeyId,
+        createdBy: "userId" in input ? input.userId : input.apiKeyId,
       });
       await tx.insert(timelineEvents).values({
         paymentId,
         refundId: newRefundId,
         type: "refund.created",
-        actor: "api",
-        data: { api_key_id: input.apiKeyId },
+        ...("userId" in input
+          ? { actor: input.userId }
+          : { actor: "api", data: { api_key_id: input.apiKeyId } }),
       });
       await core.jobs.send(tx, "refund.execute", { refund_id: newRefundId });
     },
@@ -204,9 +209,6 @@ async function whyNotRefundable(
       : `Only ${formatDollars(left)} can still be refunded.`,
   );
 }
-
-const formatDollars = (cents: number) =>
-  `$${Math.trunc(cents / 100)}.${String(cents % 100).padStart(2, "0")}`;
 
 export async function getRefund(
   { db }: Pick<Core, "db">,
@@ -597,9 +599,14 @@ async function findInReview(
   if (found.refund.status !== "needs_review") return undefined;
   if (mustWait && !found.lastCallIsOver) {
     throw new FairbackError(
-      "invalid_request",
+      "refund_in_progress",
       "Stripe may still be working on the last try. Wait a minute and try again.",
     );
   }
-  return (await syncRefund(core, found, userId)) ? undefined : found.refund;
+  try {
+    return (await syncRefund(core, found, userId)) ? undefined : found.refund;
+  } catch (err) {
+    reportBadKey(core, { refund_id: id }, err);
+    throw err;
+  }
 }

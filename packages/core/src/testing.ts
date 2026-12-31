@@ -10,7 +10,7 @@ import {
   createStripeProvider,
   type ProviderName,
 } from "./providers";
-import { createRefund, type NewRefund } from "./refunds";
+import { createRefund, type NewRefund, type RefundCreator } from "./refunds";
 
 const WEBHOOK_SECRET = "whsec_test";
 
@@ -76,9 +76,10 @@ export async function createPaidPayment({ core, fake }: TestCore) {
 export async function createTestRefund(
   test: TestCore,
   change: Partial<NewRefund> = {},
+  creator: RefundCreator = { apiKeyId: "key_test" },
 ) {
   const { refund } = await createRefund(test.core, {
-    apiKeyId: "key_test",
+    ...creator,
     idempotency: { key: randomUUID(), requestHash: "hash" },
     refund: {
       paymentId: change.paymentId ?? (await createPaidPayment(test)).id,

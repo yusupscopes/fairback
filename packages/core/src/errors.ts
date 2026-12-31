@@ -1,4 +1,4 @@
-/** Every error code the API can return. See SPEC.md section 6. */
+/** Every error code the API can return, see SPEC.md section 6. The dashboard has one more. */
 export type ErrorCode =
   | "invalid_request"
   | "idempotency_key_required"
@@ -7,6 +7,8 @@ export type ErrorCode =
   | "payment_not_refundable"
   | "refund_exceeds_payment"
   | "refund_request_open"
+  /** Only in the dashboard: it is too early to decide about an unclear refund. */
+  | "refund_in_progress"
   | "idempotency_key_reused"
   | "provider_rejected"
   | "rate_limited"

@@ -6,6 +6,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./env": "./src/env.ts",
+    "./money": "./src/money.ts",
     "./testing": "./src/testing.ts"
   },
   "scripts": {
