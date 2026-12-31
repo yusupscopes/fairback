@@ -21,6 +21,7 @@ import {
 import {
   markWebhookFailed,
   processWebhook,
+  processWebhookAgain,
   receiveWebhook,
   type WebhookJob,
 } from "./webhooks";
@@ -228,6 +229,35 @@ it("marks an event as failed after its last try, but never one that is done", as
   await processWebhook(test.core, done);
   await markWebhookFailed(test.core, done);
   expect((await readEvent(done.webhook_event_id))?.status).toBe("processed");
+});
+
+it("processes a failed event again, once, and leaves the others alone", async () => {
+  const payment = await createTestPayment(test.core);
+  settle(payment, "succeeded");
+  const job = await receive(payment);
+  const id = job.webhook_event_id;
+  const countJobs = async () => {
+    const { rows } = await test.core.db.execute(sql`
+      SELECT data FROM pgboss.job
+       WHERE name = 'webhook.process' AND (data->>'webhook_event_id')::int = ${id}`);
+    expect(rows).toSatisfy((all: typeof rows) =>
+      all.every(({ data }) => JSON.stringify(data) === JSON.stringify(job)),
+    );
+    return rows.length;
+  };
+  // It is still being worked on, so there is nothing to do.
+  await processWebhookAgain(test.core, id);
+  expect(await countJobs()).toBe(1);
+
+  await markWebhookFailed(test.core, job);
+  await Promise.all([1, 2, 3].map(() => processWebhookAgain(test.core, id)));
+  expect(await countJobs()).toBe(2);
+  expect(await readEvent(id)).toMatchObject({ status: "received", tries: 0 });
+
+  await processWebhook(test.core, job);
+  await processWebhookAgain(test.core, id);
+  expect(await countJobs()).toBe(2);
+  expect((await read(payment.id))?.status).toBe("succeeded");
 });
 
 const deliverRefund = async (id: string, type?: string) =>

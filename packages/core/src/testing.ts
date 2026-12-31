@@ -25,10 +25,11 @@ export async function createTestCore(name: ProviderName = "fake") {
   const jobs = createJobs({ databaseUrl: url, logger });
   await jobs.start();
   const fake = createFakeProvider();
-  const { verifyWebhook } = createStripeProvider("sk_test_local", {
+  const { verifyWebhook, readWebhook } = createStripeProvider("sk_test_local", {
     webhookSecret: WEBHOOK_SECRET,
   });
-  const provider = name === "stripe" ? { ...fake, name, verifyWebhook } : fake;
+  const provider =
+    name === "stripe" ? { ...fake, name, verifyWebhook, readWebhook } : fake;
   const providers = createProviders([provider], { USD: name });
 
   return {

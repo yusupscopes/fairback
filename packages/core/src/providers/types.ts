@@ -49,15 +49,19 @@ export type ProviderRefund = {
   failureCode: string | null;
 };
 
-/** A webhook with a correct signature. */
-export type ProviderWebhook = {
-  id: string;
-  type: string;
-  payload: unknown;
+/** What a webhook is about. */
+export type WebhookSubject = {
   /** Our payment ID and the checkout it is about. Nothing for events that Fairback doesn't use. */
   checkout?: { paymentId: string; sessionId: string };
   /** Our refund ID. Null for a refund that Fairback didn't make. */
   refund?: { refundId: string | null };
+};
+
+/** A webhook with a correct signature. */
+export type ProviderWebhook = WebhookSubject & {
+  id: string;
+  type: string;
+  payload: unknown;
 };
 
 /** Failures are always a `ProviderRejectedError` or a `ProviderUnclearError`. */
@@ -80,6 +84,8 @@ export type PaymentProvider = {
     rawBody: Uint8Array,
     signature: string,
   ): ProviderWebhook | undefined;
+  /** Reads the payload of a webhook that was verified and saved before. */
+  readWebhook(payload: unknown): WebhookSubject;
 };
 
 /** Of one refund's attempts, the newest that didn't fail. If all failed, the newest. */

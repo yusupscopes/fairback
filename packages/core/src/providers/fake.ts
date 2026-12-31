@@ -186,6 +186,7 @@ export function createFakeProvider() {
 
     // Nothing sends webhooks for the fake provider, so none can be real.
     verifyWebhook: () => undefined,
+    readWebhook: () => ({}),
   } satisfies PaymentProvider & Record<string, unknown>;
 }
 
