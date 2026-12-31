@@ -7,7 +7,8 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "typecheck": "next typegen && tsc --noEmit"
+    "typecheck": "next typegen && tsc --noEmit",
+    "user:create": "tsx --env-file-if-exists=../../.env scripts/create-user.ts"
   },
   "dependencies": {
     "@hookform/resolvers": "^7.0.29",
@@ -31,6 +32,7 @@
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "@workspace/typescript-config": "workspace:*",
+    "tsx": "^4.23.16",
     "typescript": "^5"
   }
 }
