@@ -3,18 +3,24 @@ import {
   cleanup,
   ensureSession,
   executeRefund,
+  getUserEmail,
   giveUpRefund,
   type JobHandlers,
   markWebhookFailed,
   processWebhook,
   reconcile,
 } from "@workspace/core";
+import type { Mailer } from "./emails";
 
 /** What each job does. The rules themselves live in `packages/core`. */
-export const createHandlers = (core: Core): JobHandlers => ({
+export const createHandlers = (core: Core, mailer: Mailer): JobHandlers => ({
   "payment.ensure-session": ({ payment_id }) => ensureSession(core, payment_id),
   "webhook.process": (job) => processWebhook(core, job),
   "refund.execute": ({ refund_id }, run) => executeRefund(core, refund_id, run),
+  "email.send": async ({ user_id, link }) => {
+    const to = await getUserEmail(core, user_id);
+    if (to) await mailer.sendPasswordLink({ to, link });
+  },
   reconcile: () => reconcile(core),
   cleanup: () => cleanup(core),
 });

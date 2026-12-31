@@ -6,6 +6,7 @@ import { payments, timelineEvents } from "@workspace/db";
 import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { createHandlers } from "./handlers";
+import { noEmails } from "./testing";
 
 let test: TestCore;
 beforeAll(async () => {
@@ -58,7 +59,7 @@ it("T3: a killed process leaves a payment that the job finishes with the same va
   });
   try {
     await worker.start();
-    await worker.work(createHandlers(test.core));
+    await worker.work(createHandlers(test.core, noEmails));
     await expect
       .poll(async () => (await readPayment(id))?.status, { timeout: 10_000 })
       .toBe("pending");
@@ -80,7 +81,7 @@ it("T3: a killed process leaves a payment that the job finishes with the same va
   ]);
 
   // Running the job again changes nothing and doesn't call the provider.
-  await createHandlers(test.core)["payment.ensure-session"](
+  await createHandlers(test.core, noEmails)["payment.ensure-session"](
     { payment_id: id },
     { isLastTry: false },
   );
