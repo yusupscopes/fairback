@@ -200,7 +200,10 @@ export function listWebhooksPage(
 export const countFailedWebhooks = ({ db }: Reader): Promise<number> =>
   db.$count(webhookEvents, eq(webhookEvents.status, "failed"));
 
-/** One webhook with its payload, and the payment it is about if that is ours. */
+/**
+ * One webhook with its payload, and the payment it is about if that is ours.
+ * `isRead` is false for an event type that Fairback doesn't use, so nothing links it to a payment.
+ */
 export async function getWebhook(
   { db, providers }: Pick<Core, "db" | "providers">,
   id: number,
@@ -224,5 +227,9 @@ export async function getWebhook(
           .from(refunds)
           .where(eq(refunds.id, refund.refundId))
       : [];
-  return { ...event, paymentId: found?.paymentId ?? null };
+  return {
+    ...event,
+    paymentId: found?.paymentId ?? null,
+    isRead: Boolean(checkout || refund),
+  };
 }

@@ -267,8 +267,10 @@ const WebhookDetail = ({ event }: { event: Webhook }) => (
         <Fact label="Payment">
           {event.paymentId ? (
             <PaymentLink id={event.paymentId} />
-          ) : (
+          ) : event.isRead ? (
             "Not one of ours"
+          ) : (
+            "Not used by Fairback"
           )}
         </Fact>
         <Fact label="Received">

@@ -189,20 +189,33 @@ it("lists webhooks without their payload, and shows one with what it is about", 
       },
     }),
   );
+  await receive(
+    JSON.stringify({
+      id: "evt_unused",
+      object: "event",
+      type: "charge.refund.updated",
+      data: { object: { id: "re_unused", object: "refund" } },
+    }),
+  );
 
   const { rows } = await listWebhooksPage(core, {});
-  expect(rows).toHaveLength(3);
+  expect(rows).toHaveLength(4);
   expect(rows[0]).not.toHaveProperty("payload");
-  const [checkout, outside, ours] = await Promise.all(
+  const [unused, checkout, outside, ours] = await Promise.all(
     rows.map(({ id }) => getWebhook(core, id)),
   );
-  expect(checkout).toMatchObject({ paymentId: payment.id });
-  expect(outside).toMatchObject({ paymentId: null, status: "ignored" });
-  expect(ours).toMatchObject({ paymentId: refund.paymentId });
+  expect(unused).toMatchObject({ paymentId: null, isRead: false });
+  expect(checkout).toMatchObject({ paymentId: payment.id, isRead: true });
+  expect(outside).toMatchObject({
+    paymentId: null,
+    isRead: true,
+    status: "ignored",
+  });
+  expect(ours).toMatchObject({ paymentId: refund.paymentId, isRead: true });
   expect(ours?.payload).toMatchObject({ type: "refund.updated" });
 
   const ignored = await listWebhooksPage(core, { status: "ignored" });
-  expect(idsOf(ignored)).toEqual([outside?.id]);
+  expect(idsOf(ignored)).toEqual([unused?.id, outside?.id]);
   await expect(getWebhook(core, 999_999)).rejects.toThrow("No such webhook");
-  expect(await core.db.$count(webhookEvents)).toBe(3);
+  expect(await core.db.$count(webhookEvents)).toBe(4);
 });
