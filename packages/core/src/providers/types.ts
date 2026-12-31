@@ -1,4 +1,5 @@
 import type { payments } from "@workspace/db";
+import { KnownError } from "../errors";
 import type { PaymentStatus } from "../status";
 
 type Payment = typeof payments.$inferSelect;
@@ -92,7 +93,8 @@ export function chooseRefund(
 }
 
 /** The provider said no. Calling again gives the same answer. */
-export class ProviderRejectedError extends Error {
+export class ProviderRejectedError extends KnownError {
+  static override readonly kind = "ProviderRejectedError";
   override name = "ProviderRejectedError";
 
   constructor(readonly code: string) {
@@ -101,7 +103,8 @@ export class ProviderRejectedError extends Error {
 }
 
 /** A timeout, a server error, or "try again later". The provider may have done the work. */
-export class ProviderUnclearError extends Error {
+export class ProviderUnclearError extends KnownError {
+  static override readonly kind: string = "ProviderUnclearError";
   override name = "ProviderUnclearError";
 
   constructor(readonly code: string) {
@@ -114,5 +117,6 @@ export class ProviderUnclearError extends Error {
  * so it is tried again, but someone has to fix the key.
  */
 export class ProviderSetupError extends ProviderUnclearError {
+  static override readonly kind: string = "ProviderSetupError";
   override name = "ProviderSetupError";
 }

@@ -12,8 +12,27 @@ export type ErrorCode =
   | "rate_limited"
   | "internal_error";
 
+/**
+ * The base of our own errors. A Next.js build loads this package more than once, and each copy has
+ * its own classes. `instanceof` would then miss an error from the other copy, so it compares `kind`.
+ */
+export abstract class KnownError extends Error {
+  static readonly kind: string;
+
+  static override [Symbol.hasInstance](value: unknown): boolean {
+    let type = value instanceof Object ? value.constructor : undefined;
+    while (typeof type === "function") {
+      // biome-ignore lint/complexity/noThisInStatic: `this` is the class after `instanceof`
+      if ("kind" in type && type.kind === this.kind) return true;
+      type = Object.getPrototypeOf(type);
+    }
+    return false;
+  }
+}
+
 /** A problem the caller can act on. The message is shown to them, so keep private details out. */
-export class FairbackError extends Error {
+export class FairbackError extends KnownError {
+  static override readonly kind = "FairbackError";
   override name = "FairbackError";
 
   constructor(
