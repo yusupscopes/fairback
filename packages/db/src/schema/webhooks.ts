@@ -2,6 +2,7 @@ import { sql } from "drizzle-orm";
 import {
   bigint,
   check,
+  index,
   integer,
   jsonb,
   pgTable,
@@ -37,5 +38,9 @@ export const webhookEvents = pgTable(
       "webhook_events_status_check",
       sql`${t.status} IN ('received', 'processed', 'ignored', 'failed')`,
     ),
+    // The dashboard counts them on every view, and almost none fail.
+    index("webhook_events_failed_idx")
+      .on(t.id)
+      .where(sql`${t.status} = 'failed'`),
   ],
 );
