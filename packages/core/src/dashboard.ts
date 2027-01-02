@@ -1,6 +1,10 @@
 import {
+  type AgentProposal,
+  agentSteps,
   apiKeys,
+  orders,
   payments,
+  refundRequests,
   refunds,
   timelineEvents,
   users,
@@ -21,6 +25,7 @@ import {
 import type { Core } from "./context";
 import { FairbackError } from "./errors";
 import { type Payment, readPayments } from "./payments";
+import { checkPolicy, type PolicyResult } from "./policy";
 import type { ProviderName } from "./providers";
 import type { PaymentStatus } from "./status";
 
@@ -170,6 +175,151 @@ export async function listRefundsInReview({ db }: Reader) {
 export type RefundInReview = Awaited<
   ReturnType<typeof listRefundsInReview>
 >[number];
+
+const needsPerson = eq(refundRequests.status, "needs_human");
+const isDecided = inArray(refundRequests.status, ["approved", "denied"]);
+/** Another customer's order stays hidden, for people as well as for the agent. */
+const isOwnOrder = and(
+  eq(orders.id, refundRequests.orderId),
+  eq(orders.customerId, refundRequests.customerId),
+);
+type OrderPrice = Pick<typeof orders.$inferSelect, "items" | "shippingFee">;
+export const totalOf = ({ items, shippingFee }: OrderPrice) =>
+  items.reduce((sum, item) => sum + item.amount, shippingFee);
+
+export const countRequestsToApprove = ({ db }: Reader): Promise<number> =>
+  db.$count(refundRequests, needsPerson);
+
+/** Refund requests that wait for a person, oldest first. */
+export async function listRequestsToApprove({ db }: Reader) {
+  const rows = await db
+    .select({ request: refundRequests, order: orders })
+    .from(refundRequests)
+    .leftJoin(orders, isOwnOrder)
+    .where(needsPerson)
+    .orderBy(asc(refundRequests.createdAt), asc(refundRequests.id))
+    .limit(100);
+  return rows.map(({ request, order }) => ({
+    ...request,
+    orderTotal: order && totalOf(order),
+  }));
+}
+export type RequestToApprove = Awaited<
+  ReturnType<typeof listRequestsToApprove>
+>[number];
+
+export const countDecidedRequests = ({ db }: Reader): Promise<number> =>
+  db.$count(refundRequests, isDecided);
+
+const whoDecided = eq(users.id, refundRequests.decidedBy);
+
+export function listDecidedRequestsPage(
+  { db }: Reader,
+  link: PageLink<string>,
+) {
+  return readPage(link, (side, limit) => {
+    const inOrder = side?.of === "newer" ? asc : desc;
+    return db
+      .select({
+        ...getTableColumns(refundRequests),
+        decidedByUser: users.email,
+        refundStatus: refunds.status,
+      })
+      .from(refundRequests)
+      .leftJoin(users, whoDecided)
+      .leftJoin(refunds, eq(refunds.refundRequestId, refundRequests.id))
+      .where(
+        and(
+          isDecided,
+          side &&
+            sql`(${refundRequests.decidedAt}, ${refundRequests.id})
+                ${side.of === "older" ? sql`<` : sql`>`}
+                (SELECT r.decided_at, r.id FROM refund_requests r WHERE r.id = ${side.than})`,
+        ),
+      )
+      .orderBy(inOrder(refundRequests.decidedAt), inOrder(refundRequests.id))
+      .limit(limit);
+  });
+}
+export type DecidedRequest = Awaited<
+  ReturnType<typeof listDecidedRequestsPage>
+>["rows"][number];
+
+/** Everything about one request. Nothing if there is no such request. */
+export async function findRequestDetails({ db }: Reader, id: string) {
+  const [found] = await db
+    .select({
+      request: refundRequests,
+      order: orders,
+      decidedByUser: users.email,
+      refund: refunds,
+    })
+    .from(refundRequests)
+    .leftJoin(orders, isOwnOrder)
+    .leftJoin(users, whoDecided)
+    .leftJoin(refunds, eq(refunds.refundRequestId, refundRequests.id))
+    .where(eq(refundRequests.id, id));
+  if (!found) return undefined;
+  const { request, order } = found;
+  const [steps, paid] = await Promise.all([
+    db
+      .select()
+      .from(agentSteps)
+      .where(eq(agentSteps.refundRequestId, id))
+      .orderBy(asc(agentSteps.attempt), asc(agentSteps.step)),
+    order
+      ? db
+          .select()
+          .from(payments)
+          .where(
+            and(
+              eq(payments.orderId, order.id),
+              eq(payments.status, "succeeded"),
+            ),
+          )
+          .orderBy(asc(payments.createdAt), asc(payments.id))
+      : [],
+  ]);
+  const proposal = request.agentProposal;
+  // The policy's answer to what the agent understood.
+  const policy =
+    order && proposal
+      ? checkPolicy(
+          order,
+          { claim: proposal.claim, itemSkus: proposal.item_skus },
+          request.createdAt,
+        )
+      : null;
+  return {
+    ...found,
+    steps,
+    /** What the refund can come from. */
+    payments: paid.map((payment) => ({
+      id: payment.id,
+      amount: payment.amount,
+      amountLeft: payment.amount - payment.amountRefundReserved,
+    })),
+    policy,
+    suggestedAmount: suggestAmount(proposal, policy),
+  };
+}
+
+/**
+ * What a person could approve, in cents. Never more than the policy allows, because the message may
+ * have fooled the agent. Null if the policy has no amount: then the person has to think of one.
+ */
+function suggestAmount(
+  proposal: AgentProposal | null,
+  policy: PolicyResult | null,
+): number | null {
+  if (policy?.outcome !== "eligible") return null;
+  return proposal?.decision === "approve" && proposal.amount > 0
+    ? Math.min(proposal.amount, policy.maxAmount)
+    : policy.maxAmount;
+}
+export type RequestDetails = NonNullable<
+  Awaited<ReturnType<typeof findRequestDetails>>
+>;
 
 export type WebhookStatus = (typeof webhookEvents.$inferSelect)["status"];
 

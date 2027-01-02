@@ -6,7 +6,7 @@
  */
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
-import { apiKeys, refunds, users } from "./schema";
+import { apiKeys, refundRequests, refunds, users } from "./schema";
 
 /** Better Auth uses the same limits, see apps/web/lib/auth-options.ts. */
 export const PASSWORD_LENGTH = { min: 8, max: 128 };
@@ -70,6 +70,20 @@ export const refundId = refund.pick({ id: true }).strict();
 /** Retry and Mark as failed. The tick says that the person looked in Stripe. */
 export const refundDecision = refundId
   .extend({ checkedStripe: z.literal(true) })
+  .strict();
+
+const refundRequest = createInsertSchema(refundRequests, {
+  id: () => z.string().min(1).max(255),
+  // Not a function, so the note can't be null or left out, although the column can.
+  decisionReason: text(500, "Write why you reject this request."),
+});
+/** Approve. The person can lower the amount, and picks the payment if there are several. */
+export const approveRequestForm = refund
+  .pick({ paymentId: true, amount: true })
+  .extend({ id: refundRequest.shape.id })
+  .strict();
+export const rejectRequestForm = refundRequest
+  .pick({ id: true, decisionReason: true })
   .strict();
 
 export const newApiKeyForm = createInsertSchema(apiKeys, {
