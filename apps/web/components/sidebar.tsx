@@ -32,11 +32,15 @@ const pages = [
   { name: "API keys", href: "/api-keys", icon: KeyIcon },
 ];
 
-type MenuProps = { email: string; waitingRefunds: number };
+type MenuProps = {
+  email: string;
+  /** Requests that need approval, and unclear refunds. */
+  waitingForYou: number;
+};
 
 function Menu({
   email,
-  waitingRefunds,
+  waitingForYou,
   onNavigate,
 }: MenuProps & { onNavigate?: () => void }) {
   const pathname = usePathname();
@@ -59,9 +63,9 @@ function Menu({
             >
               <Icon className="size-4" strokeWidth={1.5} aria-hidden="true" />
               {name}
-              {href === "/refunds" && waitingRefunds > 0 && (
+              {href === "/refunds" && waitingForYou > 0 && (
                 <span className="ml-auto font-mono text-xs">
-                  {waitingRefunds}
+                  {waitingForYou}
                   <span className="sr-only"> waiting for you</span>
                 </span>
               )}
@@ -98,7 +102,10 @@ function useWayBack() {
   if (pathname.startsWith("/payments/")) {
     return { name: "Payments", href: "/payments" };
   }
-  if (pathname === "/refunds" && query.has("refund")) {
+  if (
+    pathname === "/refunds" &&
+    (query.has("refund") || query.has("request"))
+  ) {
     return {
       name: "Refunds",
       href: hrefOf(pathname, { tab: query.get("tab") }),

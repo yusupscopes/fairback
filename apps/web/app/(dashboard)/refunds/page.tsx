@@ -1,55 +1,40 @@
-import { listRefundsInReview, type RefundInReview } from "@workspace/core";
-import { formatDollars } from "@workspace/core/money";
 import {
-  Alert,
-  AlertDescription,
-  AlertTitle,
-} from "@workspace/ui/components/alert";
-import {
-  Card,
-  CardAction,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@workspace/ui/components/card";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@workspace/ui/components/table";
+  countDecidedRequests,
+  countRefundsInReview,
+  countRequestsToApprove,
+  findRequestDetails,
+  listDecidedRequestsPage,
+  listRefundsInReview,
+  listRequestsToApprove,
+  type RequestDetails,
+} from "@workspace/core";
 import type { Metadata } from "next";
-import Link from "next/link";
-import { ActionButton } from "@/components/action-button";
+import type * as React from "react";
 import { FilterLinks } from "@/components/filter-links";
 import { ListEmpty } from "@/components/list-empty";
-import {
-  Fact,
-  ListAndDetail,
-  ListBox,
-  Mono,
-  PageHeader,
-  PaymentLink,
-  PhoneRow,
-  PhoneRows,
-} from "@/components/page";
-import { StatusBadge } from "@/components/status-badge";
+import { ListAndDetail, ListBox, PageHeader } from "@/components/page";
+import { Pager } from "@/components/pager";
+import { RefreshWhile } from "@/components/refresh-while";
 import { Time } from "@/components/time";
-import { shortId } from "@/lib/ids";
 import { hrefOf, readOneOf, readText } from "@/lib/search-params";
 import { getServer } from "@/lib/server";
 import { requireUser } from "@/lib/session";
-import { checkRefundAction } from "./actions";
-import { DecideRefund } from "./decide-refund";
+import { AgentTrace } from "./agent-trace";
+import { RequestCard } from "./request-card";
+import {
+  DecidedLines,
+  DecidedTable,
+  RequestLines,
+  RequestTable,
+} from "./requests";
+import { UnclearLines, UnclearRefund, UnclearTable } from "./unclear";
 
 export const metadata: Metadata = { title: "Refunds · Fairback" };
 
 const PATH = "/refunds";
 const tabs = ["approval", "unclear", "decided"] as const;
-const empty = {
+type Tab = (typeof tabs)[number];
+const empty: Record<Tab, { title: string; text: string }> = {
   approval: {
     title: "No request needs approval",
     text: "Refund requests that the agent can’t decide will wait here for you.",
@@ -70,42 +55,64 @@ export default async function RefundsPage({
   await requireUser();
   const { core } = await getServer();
   const query = await searchParams;
-  const unclear = await listRefundsInReview(core);
-  // Until the agent exists, only this tab can have something to do.
-  const tab = readOneOf(query.tab, tabs) ?? "unclear";
+  const requestId = readText(query.request);
+  // The lists stop at 100, so the numbers are counted on their own.
+  const [waiting, waitingCount, unclear, unclearCount, decidedCount, opened] =
+    await Promise.all([
+      listRequestsToApprove(core),
+      countRequestsToApprove(core),
+      listRefundsInReview(core),
+      countRefundsInReview(core),
+      countDecidedRequests(core),
+      requestId ? findRequestDetails(core, requestId) : undefined,
+    ]);
+  // A link to a request also works after someone has decided it.
+  const tab: Tab = opened
+    ? opened.request.decidedAt
+      ? "decided"
+      : "approval"
+    : (readOneOf(query.tab, tabs) ?? "approval");
 
-  const open = unclear.find(({ id }) => id === readText(query.refund));
-  const shown = open ?? unclear[0];
-  const top = (
+  const top = (text: React.ReactNode) => (
     <>
-      <PageHeader title="Refunds">
-        {unclear.length === 0
-          ? "No refund needs you right now."
-          : unclear.length === 1
-            ? "1 refund is unclear. Nothing more is sent until you decide."
-            : `${unclear.length} refunds are unclear. Nothing more is sent until you decide.`}
-      </PageHeader>
+      <PageHeader title="Refunds">{text}</PageHeader>
       <FilterLinks
         label="Kind"
         links={[
-          { name: "Needs approval", tab: "approval" as const, count: 0 },
-          { name: "Unclear", tab: "unclear" as const, count: unclear.length },
-          { name: "Decided", tab: "decided" as const, count: 0 },
-        ].map(({ name, tab: to, count }) => ({
+          { name: "Needs approval", to: tabs[0], count: waitingCount },
+          { name: "Unclear", to: tabs[1], count: unclearCount },
+          { name: "Decided", to: tabs[2], count: decidedCount },
+        ].map(({ name, to, count }) => ({
           name,
           count,
-          href: hrefOf(PATH, { tab: to }),
+          href: hrefOf(PATH, { tab: to === "approval" ? null : to }),
           isActive: tab === to,
         }))}
       />
     </>
   );
+  const nothing = (
+    <ListEmpty title={empty[tab].title}>{empty[tab].text}</ListEmpty>
+  );
+  const onlyTop = (text: React.ReactNode) => (
+    <>
+      {top(text)}
+      {nothing}
+    </>
+  );
 
-  if (tab === "unclear" && shown) {
+  if (tab === "unclear") {
+    const text =
+      unclear.length === 0
+        ? "No refund is unclear right now."
+        : `${unclearCount === 1 ? "1 refund is" : `${unclearCount} refunds are`} unclear. Nothing more is sent until you decide.`;
+    const open = unclear.find(({ id }) => id === readText(query.refund));
+    const shown = open ?? unclear[0];
+    if (!shown) return onlyTop(text);
     return (
       <ListAndDetail
         isDetailOpen={open !== undefined}
-        top={top}
+        top={top(text)}
         list={
           <ListBox>
             <UnclearTable refunds={unclear} shownId={shown.id} />
@@ -116,145 +123,95 @@ export default async function RefundsPage({
       />
     );
   }
-  return (
+
+  if (tab === "decided") {
+    const text = "Requests decided by you or the agent, newest first.";
+    if (opened) {
+      return (
+        <>
+          <div className="flex flex-col gap-6 max-md:hidden">{top(text)}</div>
+          <div className="grid items-start gap-4 lg:grid-cols-2 lg:gap-6">
+            <Request details={opened} />
+          </div>
+        </>
+      );
+    }
+    const { rows, newer, older } = await listDecidedRequestsPage(core, {
+      olderThan: readText(query.older),
+      newerThan: readText(query.newer),
+    });
+    const linkTo = (fields: { newer?: string; older?: string }) =>
+      hrefOf(PATH, { tab, ...fields });
+    return (
+      <>
+        {top(text)}
+        {rows.length === 0 ? (
+          nothing
+        ) : (
+          <ListBox>
+            <DecidedTable requests={rows} />
+            <DecidedLines requests={rows} />
+          </ListBox>
+        )}
+        <Pager
+          newer={newer && linkTo({ newer })}
+          older={older && linkTo({ older })}
+        />
+      </>
+    );
+  }
+
+  const [oldest] = waiting;
+  const text = oldest ? (
     <>
-      {top}
-      <ListEmpty title={empty[tab].title}>{empty[tab].text}</ListEmpty>
+      {waitingCount === 1
+        ? "1 request is waiting for a decision."
+        : `${waitingCount} requests are waiting for a decision.`}
+      <span className="max-md:hidden">
+        {waitingCount === 1 ? " It" : " The oldest"} has waited{" "}
+        <Time value={oldest.createdAt} format="waited" />.
+      </span>
     </>
+  ) : (
+    "No request is waiting for a decision."
+  );
+  const shown =
+    opened ?? (oldest && (await findRequestDetails(core, oldest.id)));
+  if (!shown) return onlyTop(text);
+  return (
+    <ListAndDetail
+      isDetailOpen={opened !== undefined}
+      top={top(text)}
+      list={
+        waiting.length === 0 ? (
+          nothing
+        ) : (
+          <ListBox>
+            <RequestTable requests={waiting} shownId={shown.request.id} />
+            <RequestLines requests={waiting} />
+          </ListBox>
+        )
+      }
+      detail={<Request details={shown} />}
+    />
   );
 }
 
-const RowLink = ({ id }: { id: string }) => (
-  <Link
-    href={hrefOf(PATH, { tab: "unclear", refund: id })}
-    title={id}
-    className="rounded-sm font-mono text-[13px] after:absolute after:inset-0"
-  >
-    {shortId(id)}
-  </Link>
-);
-
-const UnclearTable = ({
-  refunds,
-  shownId,
-}: {
-  refunds: RefundInReview[];
-  shownId: string;
-}) => (
-  <Table className="max-md:hidden">
-    <TableHeader>
-      <TableRow>
-        <TableHead>Refund</TableHead>
-        <TableHead>Payment</TableHead>
-        <TableHead>Status</TableHead>
-        <TableHead className="text-right">Amount</TableHead>
-        <TableHead className="text-right">Waiting</TableHead>
-      </TableRow>
-    </TableHeader>
-    <TableBody>
-      {refunds.map((refund) => (
-        <TableRow
-          key={refund.id}
-          className="relative"
-          data-state={refund.id === shownId ? "selected" : undefined}
-        >
-          <TableCell>
-            <RowLink id={refund.id} />
-          </TableCell>
-          <TableCell>
-            <Mono>{shortId(refund.paymentId)}</Mono>
-          </TableCell>
-          <TableCell>
-            <StatusBadge refund={refund.status} />
-          </TableCell>
-          <TableCell className="text-right">
-            <Mono>{formatDollars(refund.amount)}</Mono>
-          </TableCell>
-          <TableCell className="text-right">
-            <Mono>
-              <Time value={refund.updatedAt} format="waiting" />
-            </Mono>
-          </TableCell>
-        </TableRow>
-      ))}
-    </TableBody>
-  </Table>
-);
-
-const UnclearLines = ({ refunds }: { refunds: RefundInReview[] }) => (
-  <PhoneRows>
-    {refunds.map((refund) => (
-      <PhoneRow
-        key={refund.id}
-        title={<RowLink id={refund.id} />}
-        detail={
-          <>
-            {shortId(refund.paymentId)} · waiting{" "}
-            <Time value={refund.updatedAt} format="waiting" />
-          </>
+/** One request: what to decide, and how the agent got there. */
+const Request = ({ details }: { details: RequestDetails }) => {
+  const { request, refund, steps } = details;
+  return (
+    <>
+      <RequestCard key={request.id} details={details} />
+      <AgentTrace request={request} steps={steps} />
+      <RefreshWhile
+        isWaiting={
+          request.status === "queued" ||
+          request.status === "running" ||
+          refund?.status === "pending" ||
+          refund?.status === "processing"
         }
-        value={<Mono>{formatDollars(refund.amount)}</Mono>}
-        status={<StatusBadge refund={refund.status} />}
       />
-    ))}
-  </PhoneRows>
-);
-
-const UnclearRefund = ({ refund }: { refund: RefundInReview }) => (
-  <>
-    <Card>
-      <CardHeader>
-        <CardTitle title={refund.id}>
-          Refund{" "}
-          <span className="font-mono text-[13px]">{shortId(refund.id)}</span>
-        </CardTitle>
-        <CardDescription className="break-words">
-          {[refund.customerId, refund.orderId]
-            .filter((part) => part !== null)
-            .map((part) => `${part} · `)}
-          created <Time value={refund.createdAt} format="long" />
-        </CardDescription>
-        <CardAction>
-          <StatusBadge refund={refund.status} />
-        </CardAction>
-      </CardHeader>
-      <CardContent className="flex flex-col gap-4">
-        <Alert variant="warning" role="status">
-          <AlertTitle>Stripe gave no clear answer</AlertTitle>
-          <AlertDescription className="text-[13px]">
-            We stopped trying, so the customer isn’t refunded twice.
-          </AlertDescription>
-        </Alert>
-        <dl className="flex flex-col gap-2.5">
-          <Fact label="Amount">
-            <Mono>{formatDollars(refund.amount)}</Mono>
-          </Fact>
-          <Fact label="Reason">{refund.reason}</Fact>
-          <Fact label="Payment">
-            <PaymentLink id={refund.paymentId} />
-          </Fact>
-          <Fact label="Stripe payment">
-            <span className="font-mono text-[13px] break-all">
-              {refund.providerPaymentId}
-            </span>
-          </Fact>
-          <Fact label="Unclear since">
-            <Time value={refund.updatedAt} format="long" />
-          </Fact>
-        </dl>
-        <div className="flex flex-wrap items-center gap-2">
-          <ActionButton
-            size="sm"
-            action={checkRefundAction.bind(null, { id: refund.id })}
-          >
-            Check Stripe again
-          </ActionButton>
-          <span className="text-xs text-muted-foreground">
-            Looks for this refund. Sends nothing.
-          </span>
-        </div>
-      </CardContent>
-    </Card>
-    <DecideRefund id={refund.id} />
-  </>
-);
+    </>
+  );
+};

@@ -23,6 +23,16 @@ const paymentLooks: Record<PaymentStatus, Look> = {
   failed,
   expired: { label: "Expired", variant: "secondary" },
 };
+/** What the agent proposed. After a decision, what was decided. */
+const decisionLooks: Record<
+  "approve" | "deny" | "escalate" | "in_review",
+  Look
+> = {
+  approve: { label: "Approve", variant: "success", dot: "filled" },
+  deny: { label: "Deny", variant: "destructive", dot: "square" },
+  escalate: { label: "Escalate", variant: "warning", dot: "ring" },
+  in_review: { label: "In review", variant: "info", dot: "filled" },
+};
 const refundLooks: Record<RefundStatus, Look> = {
   pending: sending,
   processing: sending,
@@ -42,12 +52,14 @@ const apiKeyLooks: Record<"active" | "revoked", Look> = {
 };
 
 type Status =
+  | { decision: keyof typeof decisionLooks }
   | { payment: PaymentStatus }
   | { refund: RefundStatus }
   | { webhook: WebhookStatus }
   | { apiKey: "active" | "revoked" };
 
 function lookOf(status: Status): Look {
+  if ("decision" in status) return decisionLooks[status.decision];
   if ("payment" in status) return paymentLooks[status.payment];
   if ("refund" in status) return refundLooks[status.refund];
   if ("webhook" in status) return webhookLooks[status.webhook];
