@@ -32,7 +32,7 @@ jobs:
       - run: pnpm check
 
   build:
-    name: Dashboard build
+    name: Dashboard build and browser test
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -48,3 +48,6 @@ jobs:
           # Stand-in values. The build never connects.
           DATABASE_URL: postgres://build@localhost/build
           STRIPE_SECRET_KEY: sk_test_build
+      # The browser test runs against this build, with its own Postgres.
+      - run: pnpm exec playwright install --with-deps chromium
+      - run: pnpm exec playwright test -c apps/web/playwright.config.ts

@@ -1,9 +1,11 @@
-import { expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import {
+  approveRequestForm,
   dollarsToCents,
   newApiKeyForm,
   refundDecision,
   refundForm,
+  rejectRequestForm,
 } from "./validation";
 
 it.each([
@@ -74,4 +76,41 @@ it("an API key's name can't carry other fields", () => {
   expect(
     newApiKeyForm.safeParse({ name: "Shop", keyHash: "mine" }).success,
   ).toBe(false);
+});
+
+describe("the forms for a refund request", () => {
+  const approve = { id: "rr_1", paymentId: "pay_1", amount: "$24.00" };
+  const reject = { id: "rr_1", decisionReason: "Not covered." };
+
+  it("take what a person may decide", () => {
+    expect(approveRequestForm.parse(approve)).toEqual({
+      ...approve,
+      amount: 2400,
+    });
+    expect(rejectRequestForm.parse(reject)).toEqual(reject);
+  });
+
+  it.each([
+    ["no payment", { paymentId: "" }],
+    ["no amount", { amount: "" }],
+    ["nothing to pay", { amount: "$0.00" }],
+    ["a status", { status: "approved" }],
+    ["someone else as the person who decided", { decidedBy: "user_2" }],
+  ])("approve refuses %s", (_, change) => {
+    expect(
+      approveRequestForm.safeParse({ ...approve, ...change }).success,
+    ).toBe(false);
+  });
+
+  it.each([
+    ["no note", { decisionReason: "  " }],
+    ["a missing note", { decisionReason: undefined }],
+    ["null as the note", { decisionReason: null }],
+    ["a long note", { decisionReason: "a".repeat(501) }],
+    ["an amount", { amount: 100 }],
+  ])("reject refuses %s", (_, change) => {
+    expect(rejectRequestForm.safeParse({ ...reject, ...change }).success).toBe(
+      false,
+    );
+  });
 });

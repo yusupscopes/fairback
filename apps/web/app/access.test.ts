@@ -2,11 +2,19 @@ import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import type { FairbackError } from "@workspace/core";
 import {
+  createPaidOrder,
   createPaidPayment,
   createTestCore,
   type TestCore,
 } from "@workspace/core/testing";
-import { apiKeys, refunds, sessions, webhookEvents } from "@workspace/db";
+import {
+  apiKeys,
+  refundRequests,
+  refunds,
+  sessions,
+  webhookEvents,
+} from "@workspace/db";
+import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { getServer } from "@/lib/server";
 import { createTestAuth, EMAIL } from "@/lib/testing";
@@ -55,6 +63,13 @@ const pages = files.filter(
 );
 const actionFiles = files.filter((file) => file.endsWith("actions.ts"));
 
+// Loading every page takes seconds the first time. That is no part of what the tests check, so it
+// doesn't count for their time limit.
+beforeAll(async () => {
+  for (const file of [...pages, ...actionFiles])
+    await import(/* @vite-ignore */ join(import.meta.dirname, file));
+}, 60_000);
+
 type Call = () => Promise<unknown>;
 
 /** Opens each page with a real payment, so a page without a check would show it. */
@@ -78,9 +93,24 @@ async function openPages(): Promise<[string, Call][]> {
   );
 }
 
+/** A refund request that waits for a person. */
+async function createRequest() {
+  const { order, payment } = await createPaidOrder(test);
+  const id = `rr_${crypto.randomUUID()}`;
+  await test.core.db.insert(refundRequests).values({
+    id,
+    orderId: order.id,
+    customerId: order.customerId,
+    message: "Refund me.",
+    status: "needs_human",
+  });
+  return { id, paymentId: payment.id };
+}
+
 /** Calls each action with input that would work for someone who is signed in. */
 async function callActions(): Promise<[string, Call][]> {
   const payment = await createPaidPayment(test);
+  const { id: toReject } = await createRequest();
   const input: Record<string, unknown> = {
     createRefundAction: {
       paymentId: payment.id,
@@ -88,6 +118,8 @@ async function callActions(): Promise<[string, Call][]> {
       reason: "Damaged",
       requestId: crypto.randomUUID(),
     },
+    approveRequestAction: { ...(await createRequest()), amount: "$24.00" },
+    rejectRequestAction: { id: toReject, decisionReason: "Not covered." },
     checkRefundAction: { id: "ref_1" },
     retryRefundAction: { id: "ref_1", checkedStripe: true },
     markRefundFailedAction: { id: "ref_1", checkedStripe: true },
@@ -130,6 +162,10 @@ const countChanges = async () => ({
   refunds: await test.core.db.$count(refunds),
   keys: await test.core.db.$count(apiKeys),
   webhooks: await test.core.db.$count(webhookEvents),
+  waitingRequests: await test.core.db.$count(
+    refundRequests,
+    eq(refundRequests.status, "needs_human"),
+  ),
 });
 
 it("only the landing, sign-in and password pages are public", () => {
@@ -179,8 +215,10 @@ it("the same calls work with a session, so the refusals come from the check", as
 
   expect(await countChanges()).toEqual({
     ...before,
-    refunds: before.refunds + 1,
+    // From "Refund payment", and from "Approve refund".
+    refunds: before.refunds + 2,
     keys: before.keys + 1,
+    waitingRequests: before.waitingRequests - 2,
   });
   const [refund] = await test.core.db.select().from(refunds);
   const { core } = await getServer();

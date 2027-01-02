@@ -13,6 +13,8 @@ import {
 
 export type Fault = "timeout_before" | "timeout_after" | "bad_key";
 
+/** Payments from `pnpm seed` carry their amount here, because nobody created them in this process. */
+const SEEDED = /^pi_fake_seed_(\d+)_/;
 const paidId = (paymentId: string) => `pi_fake_${paymentId}`;
 
 /** Behaves like Stripe, but keeps everything in memory. For tests, evals and seed data. */
@@ -88,8 +90,10 @@ export function createFakeProvider() {
 
   function leftToRefund(paymentId: string) {
     const payment = calls.find((call) => paidId(call.paymentId) === paymentId);
-    if (!payment) throw new ProviderRejectedError("resource_missing");
-    let left = payment.amount;
+    const amount = payment?.amount ?? Number(SEEDED.exec(paymentId)?.[1]);
+    if (Number.isNaN(amount))
+      throw new ProviderRejectedError("resource_missing");
+    let left = amount;
     for (const made of refunds.values()) {
       if (made.paymentId === paymentId && made.status !== "failed")
         left -= made.amount;

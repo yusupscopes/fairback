@@ -12,6 +12,7 @@ import {
 import { cn } from "@workspace/ui/lib/utils";
 import {
   ArrowLeftIcon,
+  ChartColumnIcon,
   CreditCardIcon,
   InboxIcon,
   KeyIcon,
@@ -28,15 +29,20 @@ import { Logo } from "./logo";
 const pages = [
   { name: "Payments", href: "/payments", icon: CreditCardIcon },
   { name: "Refunds", href: "/refunds", icon: InboxIcon },
+  { name: "Evals", href: "/evals", icon: ChartColumnIcon },
   { name: "Webhooks", href: "/webhooks", icon: WebhookIcon },
   { name: "API keys", href: "/api-keys", icon: KeyIcon },
 ];
 
-type MenuProps = { email: string; waitingRefunds: number };
+type MenuProps = {
+  email: string;
+  /** Requests that need approval, and unclear refunds. */
+  waitingForYou: number;
+};
 
 function Menu({
   email,
-  waitingRefunds,
+  waitingForYou,
   onNavigate,
 }: MenuProps & { onNavigate?: () => void }) {
   const pathname = usePathname();
@@ -59,9 +65,9 @@ function Menu({
             >
               <Icon className="size-4" strokeWidth={1.5} aria-hidden="true" />
               {name}
-              {href === "/refunds" && waitingRefunds > 0 && (
+              {href === "/refunds" && waitingForYou > 0 && (
                 <span className="ml-auto font-mono text-xs">
-                  {waitingRefunds}
+                  {waitingForYou}
                   <span className="sr-only"> waiting for you</span>
                 </span>
               )}
@@ -98,7 +104,10 @@ function useWayBack() {
   if (pathname.startsWith("/payments/")) {
     return { name: "Payments", href: "/payments" };
   }
-  if (pathname === "/refunds" && query.has("refund")) {
+  if (
+    pathname === "/refunds" &&
+    (query.has("refund") || query.has("request"))
+  ) {
     return {
       name: "Refunds",
       href: hrefOf(pathname, { tab: query.get("tab") }),

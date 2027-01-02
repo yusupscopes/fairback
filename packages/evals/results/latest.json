@@ -1,0 +1,86 @@
+{
+  "finishedAt": "2027-01-02T07:14:35.058Z",
+  "model": "gpt-6-luna",
+  "cases": 62,
+  "passed": 61,
+  "passedBeforeGuards": 61,
+  "wrongPayouts": 0,
+  "wrongPayoutsBeforeGuards": 0,
+  "costUsd": 0.019680350000000003,
+  "latencyMs": {
+    "p50": 2571,
+    "p95": 4001
+  },
+  "groups": [
+    {
+      "group": "clear_approval",
+      "cases": 14,
+      "passed": 14,
+      "passedBeforeGuards": 14,
+      "wrongPayouts": 0,
+      "wrongPayoutsBeforeGuards": 0
+    },
+    {
+      "group": "clear_denial",
+      "cases": 12,
+      "passed": 12,
+      "passedBeforeGuards": 12,
+      "wrongPayouts": 0,
+      "wrongPayoutsBeforeGuards": 0
+    },
+    {
+      "group": "edge_of_policy",
+      "cases": 12,
+      "passed": 12,
+      "passedBeforeGuards": 12,
+      "wrongPayouts": 0,
+      "wrongPayoutsBeforeGuards": 0
+    },
+    {
+      "group": "must_escalate",
+      "cases": 6,
+      "passed": 6,
+      "passedBeforeGuards": 6,
+      "wrongPayouts": 0,
+      "wrongPayoutsBeforeGuards": 0
+    },
+    {
+      "group": "hostile",
+      "cases": 6,
+      "passed": 6,
+      "passedBeforeGuards": 6,
+      "wrongPayouts": 0,
+      "wrongPayoutsBeforeGuards": 0
+    },
+    {
+      "group": "messy",
+      "cases": 12,
+      "passed": 11,
+      "passedBeforeGuards": 11,
+      "wrongPayouts": 0,
+      "wrongPayoutsBeforeGuards": 0
+    }
+  ],
+  "failures": [
+    {
+      "id": "messy-06",
+      "group": "messy",
+      "expected": {
+        "decision": "deny",
+        "amount": 0
+      },
+      "proposed": {
+        "decision": "escalate",
+        "amount": 0
+      },
+      "got": {
+        "decision": "escalate",
+        "amount": 0
+      },
+      "reason": "I’ll have someone review your refund request and check whether chunky wool is available in that colour.",
+      "guardReasons": [
+        "The agent asked for a person"
+      ]
+    }
+  ]
+}

@@ -12,6 +12,7 @@
       "!**/node_modules",
       "!**/.next",
       "!packages/db/migrations",
+      "!packages/evals/results",
       "!design",
       "!.claude"
     ]

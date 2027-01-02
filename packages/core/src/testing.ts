@@ -3,7 +3,13 @@ import { createTestDb } from "@workspace/db/testing";
 import type { Core } from "./context";
 import { createJobs } from "./jobs";
 import { createLogger } from "./logger";
-import { createPayment, getPayment, syncPayment } from "./payments";
+import { type OrderFacts, saveOrder } from "./orders";
+import {
+  createPayment,
+  getPayment,
+  type NewPayment,
+  syncPayment,
+} from "./payments";
 import {
   createFakeProvider,
   createProviders,
@@ -47,7 +53,10 @@ export async function createTestCore(name: ProviderName = "fake") {
 export type TestCore = Awaited<ReturnType<typeof createTestCore>>;
 
 /** Creates a payment of $45.00. */
-export async function createTestPayment(core: Core) {
+export async function createTestPayment(
+  core: Core,
+  change: Partial<NewPayment> = {},
+) {
   const { payment } = await createPayment(core, {
     apiKeyId: "key_test",
     idempotency: { key: randomUUID(), requestHash: "hash" },
@@ -60,17 +69,57 @@ export async function createTestPayment(core: Core) {
       metadata: {},
       successUrl: "https://shop.example/thanks",
       cancelUrl: "https://shop.example/cart",
+      ...change,
     },
   });
   return payment;
 }
 
 /** Creates a payment of $45.00 that the customer has paid. */
-export async function createPaidPayment({ core, fake }: TestCore) {
-  const payment = await createTestPayment(core);
+export async function createPaidPayment(
+  { core, fake }: TestCore,
+  change: Partial<NewPayment> = {},
+) {
+  const payment = await createTestPayment(core, change);
   fake.settle(payment.providerSessionId ?? "", "succeeded");
   await syncPayment(core, payment, "webhook");
   return getPayment(core, payment.id);
+}
+
+/** Creates a delivered order with a mug of $24.00 and a lamp of $16.00, and its paid payment. */
+export async function createPaidOrder(
+  test: TestCore,
+  {
+    deliveredDaysAgo = 5,
+    mugPrice = 2400,
+    ...change
+  }: Partial<OrderFacts> & {
+    deliveredDaysAgo?: number;
+    mugPrice?: number;
+  } = {},
+) {
+  const { order } = await saveOrder(test.core, {
+    id: `ord_${randomUUID()}`,
+    customerId: `cust_${randomUUID()}`,
+    currency: "USD",
+    items: [
+      { sku: "mug", name: "Mug", amount: mugPrice, final_sale: false },
+      { sku: "lamp", name: "Lamp", amount: 1600, final_sale: false },
+    ],
+    shippingFee: 500,
+    shippedAt: null,
+    deliveredAt: new Date(Date.now() - deliveredDaysAgo * 24 * 60 * 60 * 1000),
+    ...change,
+  });
+  const payment = await createPaidPayment(test, {
+    amount: order.items.reduce(
+      (sum, { amount }) => sum + amount,
+      order.shippingFee,
+    ),
+    orderId: order.id,
+    customerId: order.customerId,
+  });
+  return { order, payment };
 }
 
 /** Creates a refund of $10.00 without sending it to the provider, on a new payment by default. */

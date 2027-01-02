@@ -133,27 +133,53 @@ export async function createRefund(
     async (tx) => {
       const amount =
         input.refund.amount ?? (await lockAmountLeft(tx, paymentId));
-      const { currency } = await reserve(tx, paymentId, amount);
-      await tx.insert(refunds).values({
+      await addRefund(core, tx, {
         id: newRefundId,
         paymentId,
         amount,
-        currency,
         reason,
-        createdBy: "userId" in input ? input.userId : input.apiKeyId,
-      });
-      await tx.insert(timelineEvents).values({
-        paymentId,
-        refundId: newRefundId,
-        type: "refund.created",
         ...("userId" in input
-          ? { actor: input.userId }
-          : { actor: "api", data: { api_key_id: input.apiKeyId } }),
+          ? { createdBy: input.userId, actor: input.userId }
+          : {
+              createdBy: input.apiKeyId,
+              actor: "api",
+              data: { api_key_id: input.apiKeyId },
+            }),
       });
-      await core.jobs.send(tx, "refund.execute", { refund_id: newRefundId });
     },
   );
   return { refund: await getRefund(core, id), replayed };
+}
+
+/**
+ * Reserves the amount and saves a new refund with its event and its job. It is part of the caller's
+ * transaction. Every refund starts here, whoever asked for it.
+ */
+export async function addRefund(
+  { jobs }: Pick<Core, "jobs">,
+  tx: Tx,
+  {
+    actor,
+    data,
+    ...refund
+  }: Pick<Refund, "id" | "paymentId" | "amount" | "reason" | "createdBy"> & {
+    refundRequestId?: string;
+    /** For the timeline. */
+    actor: Actor;
+    data?: Record<string, unknown>;
+  },
+): Promise<void> {
+  const { id, paymentId, amount } = refund;
+  const { currency } = await reserve(tx, paymentId, amount);
+  await tx.insert(refunds).values({ ...refund, currency });
+  await tx.insert(timelineEvents).values({
+    paymentId,
+    refundId: id,
+    type: "refund.created",
+    actor,
+    data,
+  });
+  await jobs.send(tx, "refund.execute", { refund_id: id });
 }
 
 /** Other refunds of this payment wait until the transaction ends, so the answer stays right. */

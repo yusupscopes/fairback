@@ -1,13 +1,20 @@
 "use server";
 
 import {
+  approveRefundRequest,
   checkRefund,
   markRefundFailed,
   type Refund,
+  rejectRefundRequest,
   retryRefund,
 } from "@workspace/core";
 import { formatDollars } from "@workspace/core/money";
-import { refundDecision, refundId } from "@workspace/db/validation";
+import {
+  approveRequestForm,
+  refundDecision,
+  refundId,
+  rejectRequestForm,
+} from "@workspace/db/validation";
 import { revalidatePath } from "next/cache";
 import { safeAction } from "@/lib/safe-action";
 
@@ -50,5 +57,32 @@ export const markRefundFailedAction = safeAction(
     return refund.failureCode === "marked_as_failed"
       ? `Marked as failed. ${formatDollars(refund.amount)} can be refunded again.`
       : stripeSays(refund);
+  },
+);
+
+const alreadyDecided = "Someone already decided this request. Nothing changed.";
+
+export const approveRequestAction = safeAction(
+  approveRequestForm,
+  async ({ id, ...refund }, { core, user }) => {
+    const { changed } = await approveRefundRequest(core, id, user.id, refund);
+    revalidatePath("/", "layout");
+    return changed
+      ? `Approved. The refund of ${formatDollars(refund.amount)} is on its way.`
+      : alreadyDecided;
+  },
+);
+
+export const rejectRequestAction = safeAction(
+  rejectRequestForm,
+  async ({ id, decisionReason }, { core, user }) => {
+    const { changed } = await rejectRefundRequest(
+      core,
+      id,
+      user.id,
+      decisionReason,
+    );
+    revalidatePath("/", "layout");
+    return changed ? "Rejected. No money was sent." : alreadyDecided;
   },
 );

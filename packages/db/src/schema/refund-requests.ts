@@ -2,6 +2,7 @@ import { sql } from "drizzle-orm";
 import {
   bigint,
   check,
+  index,
   integer,
   jsonb,
   numeric,
@@ -11,6 +12,15 @@ import {
   uniqueIndex,
 } from "drizzle-orm/pg-core";
 import { cents, createdAt, timestamptz } from "./columns";
+
+/** What the model proposed. `packages/core` checks it before it is saved. */
+export type AgentProposal = {
+  decision: "approve" | "deny" | "escalate";
+  claim: "changed_mind" | "damaged" | "wrong_item" | "not_received" | "other";
+  item_skus: string[];
+  amount: number;
+  reason: string;
+};
 
 export const refundRequests = pgTable(
   "refund_requests",
@@ -25,8 +35,7 @@ export const refundRequests = pgTable(
     })
       .notNull()
       .default("queued"),
-    /** What the model proposed. */
-    agentProposal: jsonb("agent_proposal"),
+    agentProposal: jsonb("agent_proposal").$type<AgentProposal>(),
     guardReasons: text("guard_reasons").array().notNull().default([]),
     amount: cents("amount"),
     currency: text("currency"),
@@ -54,6 +63,13 @@ export const refundRequests = pgTable(
     uniqueIndex("one_open_request_per_order")
       .on(t.orderId)
       .where(sql`${t.status} IN ('queued', 'running', 'needs_human')`),
+    index("refund_requests_decided_idx")
+      .on(t.decidedAt.desc().nullsFirst(), t.id.desc().nullsFirst())
+      .where(sql`${t.status} IN ('approved', 'denied')`),
+    // For the guard that counts a customer's automatic approvals.
+    index("refund_requests_approved_idx")
+      .on(t.customerId, t.decidedAt)
+      .where(sql`${t.status} = 'approved'`),
   ],
 );
 

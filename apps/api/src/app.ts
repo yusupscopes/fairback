@@ -7,6 +7,7 @@ import { errorResponse, handleError } from "./errors";
 import { limitBody, requestLog, requireApiKey } from "./middleware";
 import { orderRoutes } from "./routes/orders";
 import { paymentRoutes } from "./routes/payments";
+import { refundRequestRoutes } from "./routes/refund-requests";
 import { refundRoutes } from "./routes/refunds";
 import { webhookRoutes } from "./routes/webhooks";
 
@@ -33,6 +34,7 @@ export function createApp(core: Core) {
   app.route("/", orderRoutes(core));
   app.route("/", paymentRoutes(core));
   app.route("/", refundRoutes(core));
+  app.route("/", refundRequestRoutes(core));
 
   app.openAPIRegistry.registerComponent("securitySchemes", "apiKey", {
     type: "http",

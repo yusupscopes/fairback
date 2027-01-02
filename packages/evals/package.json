@@ -4,10 +4,15 @@
   "private": true,
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./groups": "./src/groups.ts",
+    "./latest": "./src/latest.ts",
+    "./report": "./src/report.ts"
   },
   "scripts": {
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "list": "tsx src/list.ts",
+    "eval": "tsx --env-file-if-exists=../../.env src/eval.ts"
   },
   "devDependencies": {
     "@types/node": "^24",
@@ -18,6 +23,7 @@
     "@workspace/agent": "workspace:*",
     "@workspace/core": "workspace:*",
     "@workspace/db": "workspace:*",
+    "tsx": "^4.23.16",
     "zod": "^4.6.7"
   }
 }

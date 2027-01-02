@@ -11,7 +11,12 @@ if (process.env.NODE_ENV === "development" && existsSync(envFile)) {
 }
 
 const nextConfig: NextConfig = {
-  transpilePackages: ["@workspace/ui", "@workspace/core", "@workspace/db"],
+  transpilePackages: [
+    "@workspace/ui",
+    "@workspace/core",
+    "@workspace/db",
+    "@workspace/evals",
+  ],
   // The Docker image only needs the files Next.js traces, also from packages/.
   output: "standalone",
   outputFileTracingRoot: root,

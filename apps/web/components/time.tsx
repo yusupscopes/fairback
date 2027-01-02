@@ -2,7 +2,14 @@
 
 import { useSyncExternalStore } from "react";
 
-type Format = "short" | "long" | "seconds" | "date" | "ago" | "waiting";
+type Format =
+  | "short"
+  | "long"
+  | "seconds"
+  | "date"
+  | "ago"
+  | "waiting"
+  | "waited";
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
@@ -31,8 +38,10 @@ const count = (number: number, word: string) =>
 
 function write(date: Date, format: Format, timeZone?: string): string {
   const age = Date.now() - date.getTime();
-  if (format === "waiting") {
-    if (age < HOUR) return count(Math.max(1, Math.floor(age / MINUTE)), "min");
+  if (format === "waiting" || format === "waited") {
+    // "waited" is for a sentence, where "min" looks like a slip.
+    const minute = format === "waiting" ? "min" : "minute";
+    if (age < HOUR) return count(Math.max(1, Math.floor(age / MINUTE)), minute);
     if (age < DAY) return count(Math.floor(age / HOUR), "hour");
     return count(Math.floor(age / DAY), "day");
   }
