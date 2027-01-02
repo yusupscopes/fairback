@@ -12,6 +12,15 @@ import {
 } from "drizzle-orm/pg-core";
 import { cents, createdAt, timestamptz } from "./columns";
 
+/** What the model proposed. `packages/core` checks it before it is saved. */
+export type AgentProposal = {
+  decision: "approve" | "deny" | "escalate";
+  claim: "changed_mind" | "damaged" | "wrong_item" | "not_received" | "other";
+  item_skus: string[];
+  amount: number;
+  reason: string;
+};
+
 export const refundRequests = pgTable(
   "refund_requests",
   {
@@ -25,8 +34,7 @@ export const refundRequests = pgTable(
     })
       .notNull()
       .default("queued"),
-    /** What the model proposed. */
-    agentProposal: jsonb("agent_proposal"),
+    agentProposal: jsonb("agent_proposal").$type<AgentProposal>(),
     guardReasons: text("guard_reasons").array().notNull().default([]),
     amount: cents("amount"),
     currency: text("currency"),
