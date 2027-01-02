@@ -1,0 +1,2 @@
+CREATE INDEX "refund_requests_decided_idx" ON "refund_requests" USING btree ("decided_at" DESC NULLS FIRST,"id" DESC NULLS FIRST) WHERE "refund_requests"."status" IN ('approved', 'denied');--> statement-breakpoint
+CREATE INDEX "refund_requests_approved_idx" ON "refund_requests" USING btree ("customer_id","decided_at") WHERE "refund_requests"."status" = 'approved';

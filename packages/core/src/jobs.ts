@@ -16,6 +16,7 @@ type JobData = {
     | { refund_id: string }
   );
   "refund.execute": { refund_id: string };
+  "refund-request.run": { refund_request_id: string };
   /** The link sets a password, so it must stay out of the logs. */
   "email.send": { user_id: string; link: string };
   reconcile: Record<string, never>;
@@ -43,6 +44,13 @@ const queues: Record<JobName, QueueOptions> = {
   "refund.execute": {
     retryLimit: 5,
     retryDelay: 60,
+    retryBackoff: true,
+    expireInSeconds: 60,
+  },
+  // The agent stops after 25 seconds. After the last try, a person decides.
+  "refund-request.run": {
+    retryLimit: 2,
+    retryDelay: 15,
     retryBackoff: true,
     expireInSeconds: 60,
   },

@@ -2,6 +2,7 @@ import { sql } from "drizzle-orm";
 import {
   bigint,
   check,
+  index,
   integer,
   jsonb,
   numeric,
@@ -62,6 +63,13 @@ export const refundRequests = pgTable(
     uniqueIndex("one_open_request_per_order")
       .on(t.orderId)
       .where(sql`${t.status} IN ('queued', 'running', 'needs_human')`),
+    index("refund_requests_decided_idx")
+      .on(t.decidedAt.desc().nullsFirst(), t.id.desc().nullsFirst())
+      .where(sql`${t.status} IN ('approved', 'denied')`),
+    // For the guard that counts a customer's automatic approvals.
+    index("refund_requests_approved_idx")
+      .on(t.customerId, t.decidedAt)
+      .where(sql`${t.status} = 'approved'`),
   ],
 );
 
