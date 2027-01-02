@@ -11,6 +11,7 @@
     "check": "pnpm typecheck && pnpm lint && pnpm test",
     "db:generate": "pnpm --filter @workspace/db generate",
     "db:migrate": "pnpm --filter @workspace/db migrate",
+    "seed": "pnpm --filter @workspace/db seed",
     "test:stripe": "TEST_STRIPE=true node --env-file=.env node_modules/vitest/vitest.mjs run packages/core/src/providers",
     "apikey:create": "pnpm --filter @workspace/core apikey:create",
     "user:create": "pnpm --filter web user:create"

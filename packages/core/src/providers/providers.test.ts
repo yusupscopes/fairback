@@ -268,6 +268,24 @@ it.runIf(testStripe)(
   },
 );
 
+it("the fake provider can refund a payment from the seed data, up to its amount", async () => {
+  const fake = createFakeProvider();
+  const refund = (refundId: string, amount: number) =>
+    fake.createRefund({
+      refundId,
+      attempt: 1,
+      paymentId: "pi_fake_seed_4500_0a1b",
+      amount,
+    });
+  expect(await refund("ref_1", 4000)).toMatchObject({ status: "succeeded" });
+  await expect(refund("ref_2", 501)).rejects.toMatchObject({
+    code: "invalid_request_error",
+  });
+  await expect(
+    fake.findRefund({ refundId: "ref_1", paymentId: "pi_fake_other" }),
+  ).rejects.toBeInstanceOf(ProviderRejectedError);
+});
+
 describe("fake adapter faults", () => {
   it("times out before doing the work", async () => {
     const fake = createFakeProvider();
