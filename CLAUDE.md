@@ -14,6 +14,7 @@ Payment API and dashboard with an AI refund agent. Stripe test mode only, USD on
 - `pnpm apikey:create <name>`: makes an API key and shows it once
 - `pnpm user:create <email>`: makes a dashboard account. The worker emails the link to set a password, and prints it in development if `RESEND_API_KEY` is empty.
 - `pnpm seed`: adds 200 example orders with fake payments. Needs `ENABLE_FAKE_PROVIDER=true` in `.env`.
+- `pnpm test:e2e`: builds the dashboard and runs the browser test (T15), with its own Postgres
 - `pnpm test:stripe`: runs the provider tests against Stripe test mode too. Run it after a change in `providers/`. It pays with the Stripe CLI, so `stripe whoami` must show the sandbox of the key in `.env`.
 - `stripe listen --all-snapshot --forward-to localhost:4000/webhooks/stripe`: sends Stripe's webhooks to the local API
 - `pnpm eval:list`: prints the eval cases and their labels, to review them
