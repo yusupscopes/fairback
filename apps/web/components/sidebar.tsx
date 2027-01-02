@@ -12,6 +12,7 @@ import {
 import { cn } from "@workspace/ui/lib/utils";
 import {
   ArrowLeftIcon,
+  ChartColumnIcon,
   CreditCardIcon,
   InboxIcon,
   KeyIcon,
@@ -28,6 +29,7 @@ import { Logo } from "./logo";
 const pages = [
   { name: "Payments", href: "/payments", icon: CreditCardIcon },
   { name: "Refunds", href: "/refunds", icon: InboxIcon },
+  { name: "Evals", href: "/evals", icon: ChartColumnIcon },
   { name: "Webhooks", href: "/webhooks", icon: WebhookIcon },
   { name: "API keys", href: "/api-keys", icon: KeyIcon },
 ];

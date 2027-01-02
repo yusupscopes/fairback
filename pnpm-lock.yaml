@@ -99,6 +99,9 @@ importers:
       '@workspace/db':
         specifier: workspace:*
         version: link:../../packages/db
+      '@workspace/evals':
+        specifier: workspace:*
+        version: link:../../packages/evals
       '@workspace/ui':
         specifier: workspace:*
         version: link:../../packages/ui
