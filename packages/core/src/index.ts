@@ -17,6 +17,7 @@ export * from "./proposal";
 export * from "./providers";
 export * from "./rate-limit";
 export * from "./reconcile";
+export * from "./refund-requests";
 export * from "./refunds";
 export type { PaymentStatus, RefundStatus } from "./status";
 export * from "./webhooks";
